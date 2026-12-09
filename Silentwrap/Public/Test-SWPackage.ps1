@@ -210,6 +210,18 @@ function Test-SWPackage {
             $metadata | Add-Member -NotePropertyName 'DetectionRule' -NotePropertyValue $testRecord.DetectionRule -Force
             # The test has confirmed the uninstall name, so the warning about it no longer applies.
             $metadata.Warnings = @($metadata.Warnings | Where-Object { $_ -notmatch 'is not confirmed until the Sandbox test' })
+            # What the installed app registered in Add or Remove Programs. An installer's
+            # version info can differ (Notepad++ 8.9.9.1 says "8.991"), and Intune should
+            # show what the device shows.
+            $observed = Get-SWPropertyValue $final 'ObservedApp'
+            if ($observed) {
+                $registered = [ordered]@{
+                    DisplayName    = Get-SWPropertyValue $observed 'DisplayName'
+                    DisplayVersion = Get-SWPropertyValue $observed 'DisplayVersion'
+                    Publisher      = Get-SWPropertyValue $observed 'Publisher'
+                }
+                $metadata.App | Add-Member -NotePropertyName 'Registered' -NotePropertyValue $registered -Force
+            }
         }
         else {
             # A failed test replaces any earlier proof: the package is not proven any more.

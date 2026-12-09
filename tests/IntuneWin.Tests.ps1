@@ -18,7 +18,7 @@ BeforeAll {
 
     # Makes a package with the stand-in template and records a test result for it.
     function New-TestedPackage {
-        param([string]$Kind = 'Nsis', [bool]$Passed = $true, [string]$Name = 'Contoso Editor')
+        param([string]$Kind = 'Nsis', [bool]$Passed = $true, [string]$Name = 'Contoso Editor', [string]$RegisteredVersion = '2.4.1', [string]$RegisteredPublisher = 'Contoso Ltd')
         $file = New-SWTestInstaller -Kind $Kind -Directory $installers
         $info = Get-SWInstallerInfo -Path $file.FullName
         $info.ProductName = $Name
@@ -38,7 +38,7 @@ BeforeAll {
         if (-not $Passed) {
             $failures = @('Install ended with exit code 1603 (Failed).')
         }
-        $run = New-SWTestRunResult -ObservedName $Name -Passed $Passed -Rule $rule -Failures $failures -RunPath $runPath
+        $run = New-SWTestRunResult -ObservedName $Name -Passed $Passed -Rule $rule -Failures $failures -RunPath $runPath -DisplayVersion $RegisteredVersion -Publisher $RegisteredPublisher
         New-Item -ItemType Directory -Path (Join-Path $runPath 'results/logs') -Force | Out-Null
         Set-Content -LiteralPath (Join-Path $runPath 'results/logs/PSAppDeployToolkit_Install.log') -Value 'log'
         [System.IO.File]::WriteAllText((Join-Path $runPath 'results/result.json'), ($run | ConvertTo-Json -Depth 6))
@@ -273,7 +273,7 @@ Describe 'Export-SWReport' {
         }
 
         It 'describes the detection rule in words' {
-            $report | Should -Match ([regex]::Escape('Registry key `HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Contoso Editor` exists and its value `DisplayVersion` is version 1.0 or later.'))
+            $report | Should -Match ([regex]::Escape('Registry key `HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Contoso Editor` exists and its value `DisplayVersion` is version 2.4.1 or later.'))
         }
 
         It 'lists the package, the logs and the tool that built it' {
@@ -312,7 +312,7 @@ Describe 'Export-SWReport' {
             $rule.valueName | Should -Be 'DisplayVersion'
             $rule.operationType | Should -Be 'version'
             $rule.operator | Should -Be 'greaterThanOrEqual'
-            $rule.comparisonValue | Should -Be '1.0'
+            $rule.comparisonValue | Should -Be '2.4.1'
             $rule.check32BitOn64System | Should -BeFalse
         }
 
@@ -363,6 +363,22 @@ Describe 'Export-SWReport' {
 
             Get-Content -LiteralPath $result.ReportPath -Raw | Should -Match '\*\*Result: not tested\.\*\*'
             $result.IntuneJsonPath | Should -BeNullOrEmpty
+        }
+
+        It 'uses the version and publisher the app registered, and says what the installer said' {
+            Mock -ModuleName Silentwrap Test-SWIsWindows { $true }
+            $package = New-TestedPackage -RegisteredVersion '2.4.1.0' -RegisteredPublisher 'Contoso Software'
+
+            $result = Export-SWReport -PackageRoot $package.Path
+            $app = (Get-Content -LiteralPath $result.IntuneJsonPath -Raw | ConvertFrom-Json).win32LobApp
+            $report = Get-Content -LiteralPath $result.ReportPath -Raw
+
+            $app.displayVersion | Should -Be '2.4.1.0'
+            $app.publisher | Should -Be 'Contoso Software'
+            $app.description | Should -Be 'Contoso Editor 2.4.1.0 by Contoso Software. Packaged with PSAppDeployToolkit and tested by Silentwrap (install, detect, uninstall, detect gone).'
+            $report | Should -Match ([regex]::Escape('| Version | 2.4.1.0 (as registered in Add or Remove Programs; the installer says 2.4.1) |'))
+            $report | Should -Match ([regex]::Escape('| Publisher | Contoso Software (as registered in Add or Remove Programs; the installer says Contoso Ltd) |'))
+            $report | Should -Match '# Test report: Contoso Editor 2\.4\.1\.0'
         }
 
         It 'escapes Markdown and HTML in values from the installer' {

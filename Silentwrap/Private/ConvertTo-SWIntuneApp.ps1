@@ -13,6 +13,8 @@ function ConvertTo-SWIntuneApp {
     - The detection rule is the one the test proved: an MSI ProductCode
       rule, or a registry rule on the app's uninstall key.
     - Architecture is x64 only, because the test ran on 64-bit Windows.
+    - Version and publisher are what the app registered in Add or Remove
+      Programs during the test, when known, because that is what devices show.
 
     .PARAMETER Metadata
     The content of silentwrap.json.
@@ -59,8 +61,8 @@ function ConvertTo-SWIntuneApp {
     }
 
     $name = [string](Get-SWPropertyValue $Metadata 'App.Name')
-    $version = [string](Get-SWPropertyValue $Metadata 'App.Version')
-    $vendor = [string](Get-SWPropertyValue $Metadata 'App.Vendor')
+    $version = Get-SWRegisteredValue -Metadata $Metadata -Name 'Version'
+    $vendor = Get-SWRegisteredValue -Metadata $Metadata -Name 'Publisher'
     $description = '{0} {1}' -f $name, $version
     if ($vendor) {
         $description += ' by ' + $vendor
@@ -147,4 +149,45 @@ function ConvertTo-SWMarkdownCode {
         return ''
     }
     return [regex]::Replace([string]$Value, '[\p{Cc}\p{Zl}\p{Zp}]', ' ').Replace('`', "'")
+}
+
+function Get-SWRegisteredValue {
+    <#
+    .SYNOPSIS
+    Returns the app's version or publisher, preferring what it registered during the test.
+
+    .DESCRIPTION
+    After a passed test, silentwrap.json has App.Registered with the
+    DisplayVersion and Publisher the app wrote to Add or Remove Programs.
+    Those are preferred over the values from the installer's own metadata,
+    which can differ.
+
+    .PARAMETER Metadata
+    The content of silentwrap.json.
+
+    .PARAMETER Name
+    Version or Publisher.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)]
+        [object]$Metadata,
+
+        [Parameter(Mandatory)]
+        [ValidateSet('Version', 'Publisher')]
+        [string]$Name
+    )
+
+    $registeredName = 'DisplayVersion'
+    $installerName = 'Version'
+    if ($Name -eq 'Publisher') {
+        $registeredName = 'Publisher'
+        $installerName = 'Vendor'
+    }
+    $registered = [string](Get-SWPropertyValue $Metadata "App.Registered.$registeredName")
+    if ($registered.Trim()) {
+        return $registered.Trim()
+    }
+    return [string](Get-SWPropertyValue $Metadata "App.$installerName")
 }

@@ -33,13 +33,11 @@ Describe 'Proving real installers on a disposable machine' -Tag 'EndToEnd' {
     Context '<Name>' -ForEach $installers -Skip:(-not $canRun) {
         BeforeAll {
             $path = Get-TestInstaller -Installer @{ Url = $Url; Sha256 = $Sha256 }
-            $package = New-SWPackage -Path $path -OutputPath $output -Force
-            $result = Test-SWPackage -PackageRoot $package.Path -TestHost Local -TimeoutMinutes 15 -Verbose
-            $intuneWin = $null
-            if ($result.Passed) {
-                $intuneWin = New-SWIntuneWin -PackageRoot $package.Path
-            }
-            $report = Export-SWReport -PackageRoot $package.Path -WarningAction SilentlyContinue
+            # The one command from the README, with the Local test host instead of Windows Sandbox.
+            $run = Invoke-Silentwrap -Path $path -OutputPath $output -TestHost Local -TimeoutMinutes 15 -Force -Verbose -WarningAction SilentlyContinue
+            $result = $run.Test
+            $intuneWin = $run.IntuneWin
+            $report = [pscustomobject]@{ Passed = $run.Passed; ReportPath = $run.ReportPath; IntuneJsonPath = $run.IntuneJsonPath }
         }
 
         It 'passes the whole test' {
@@ -101,7 +99,13 @@ Describe 'Proving real installers on a disposable machine' -Tag 'EndToEnd' {
             @($intune.win32LobApp.rules)[0].'@odata.type' | Should -Be $expected
         }
 
+        It 'gives the Intune settings with the version the app registered' {
+            $run.IntuneApp.displayVersion | Should -Be $result.ObservedApp.DisplayVersion
+            $run.IntuneApp.installCommandLine | Should -Be 'Invoke-AppDeployToolkit.exe -DeploymentType Install -DeployMode Silent'
+        }
+
         It 'prints the result for the CI log' {
+            $run | Format-List -Property Passed, AppName, AppVersion, InstallerType, IntuneWinPath, ReportPath | Out-String | Write-Host
             $result | Format-List -Property Passed, InstallExitCode, InstallSeconds, UninstallExitCode, UninstallSeconds, Retested, RetestReason, Failures | Out-String | Write-Host
             'Detection rule: ' + ($result.DetectionRule | ConvertTo-Json -Compress) | Write-Host
             'Observed app:   ' + ($result.ObservedApp | Select-Object DisplayName, DisplayVersion, Publisher, KeyName, View | ConvertTo-Json -Compress) | Write-Host

@@ -415,14 +415,16 @@ function New-SWTestRunResult {
         $DetectedAfterUninstall = $false,
         $Rule = $null,
         [string[]]$Failures = @(),
+        [string]$DisplayVersion = '1.0',
+        [string]$Publisher,
         [string]$RunPath = (Join-Path ([System.IO.Path]::GetTempPath()) ('silentwrap-run-' + [guid]::NewGuid().ToString('N')))
     )
 
     $observed = $null
     if ($ObservedName) {
-        $observed = [pscustomobject]@{ KeyName = $ObservedName; DisplayName = $ObservedName; DisplayVersion = '1.0'; Hive = 'HKLM'; View = '64' }
+        $observed = [pscustomobject]@{ KeyName = $ObservedName; DisplayName = $ObservedName; DisplayVersion = $DisplayVersion; Publisher = $Publisher; Hive = 'HKLM'; View = '64' }
         if (-not $Rule) {
-            $Rule = [pscustomobject]@{ Type = 'Registry'; Hive = 'HKEY_LOCAL_MACHINE'; KeyPath = "SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\$ObservedName"; Check32BitOn64System = $false; ValueName = 'DisplayVersion'; Operator = 'VersionGreaterThanOrEqual'; Value = '1.0' }
+            $Rule = [pscustomobject]@{ Type = 'Registry'; Hive = 'HKEY_LOCAL_MACHINE'; KeyPath = "SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\$ObservedName"; Check32BitOn64System = $false; ValueName = 'DisplayVersion'; Operator = 'VersionGreaterThanOrEqual'; Value = $DisplayVersion }
         }
     }
     [pscustomobject]@{

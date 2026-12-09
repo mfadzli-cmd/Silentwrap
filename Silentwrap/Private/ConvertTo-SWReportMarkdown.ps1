@@ -48,7 +48,7 @@ function ConvertTo-SWReportMarkdown {
         $test = $tests[$tests.Count - 1]
     }
     $name = Get-SWPropertyValue $Metadata 'App.Name'
-    $version = Get-SWPropertyValue $Metadata 'App.Version'
+    $version = Get-SWRegisteredValue -Metadata $Metadata -Name 'Version'
 
     & $add ('# Test report: {0} {1}' -f (& $md $name), (& $md $version))
     & $add
@@ -81,8 +81,15 @@ function ConvertTo-SWReportMarkdown {
     & $add '| | |'
     & $add '|---|---|'
     & $add ('| Application | {0} |' -f (& $md $name))
-    & $add ('| Publisher | {0} |' -f (& $md (Get-SWPropertyValue $Metadata 'App.Vendor')))
-    & $add ('| Version | {0} |' -f (& $md $version))
+    foreach ($field in @(@{ Label = 'Publisher'; Name = 'Publisher'; Installer = 'App.Vendor' }, @{ Label = 'Version'; Name = 'Version'; Installer = 'App.Version' })) {
+        $value = Get-SWRegisteredValue -Metadata $Metadata -Name $field.Name
+        $fromInstaller = [string](Get-SWPropertyValue $Metadata $field.Installer)
+        $text = & $md $value
+        if ($fromInstaller -and $fromInstaller -ne $value) {
+            $text += (' (as registered in Add or Remove Programs; the installer says {0})' -f (& $md $fromInstaller))
+        }
+        & $add ('| {0} | {1} |' -f $field.Label, $text)
+    }
     & $add ('| Installer | {0} ({1}, {2} confidence) |' -f (& $md (Get-SWPropertyValue $Metadata 'Installer.FileName')), (Get-SWPropertyValue $Metadata 'Installer.InstallerType'), (Get-SWPropertyValue $Metadata 'Installer.Confidence'))
     & $add ('| Installer SHA256 | {0} |' -f (Get-SWPropertyValue $Metadata 'Installer.Sha256'))
     $intuneWin = Get-SWPropertyValue $Metadata 'IntuneWin'

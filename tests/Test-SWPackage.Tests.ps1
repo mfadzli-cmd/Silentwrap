@@ -122,6 +122,8 @@ Describe 'Test-SWPackage' {
             $result.DetectionRule.KeyPath | Should -Match 'Uninstall\\Contoso Editor$'
             $metadata = Get-Content -LiteralPath (Join-Path $package.Path 'silentwrap.json') -Raw | ConvertFrom-Json
             ($metadata.Warnings -join "`n") | Should -Not -Match 'not confirmed until the Sandbox test'
+            $metadata.App.Registered.DisplayName | Should -Be 'Contoso Editor'
+            $metadata.App.Registered.DisplayVersion | Should -Be '1.0'
             Should -Invoke -ModuleName Silentwrap Invoke-SWTestRun -Times 1 -Exactly -ParameterFilter { $null -eq $DetectionRule -and $ExpectedDisplayName -eq 'Contoso Editor' }
         }
 

@@ -1,0 +1,21 @@
+# Changelog
+
+## 0.1.0 (not yet tagged)
+
+The first complete version: installer to tested Intune package.
+
+### Added
+
+- `Get-SWInstallerInfo` identifies MSI, WiX Burn, NSIS, Inno Setup and InstallShield installers from markers in the file. It shows the evidence and a confidence level, and gives the vendor-documented silent switches. Unrecognised installers are reported as Unknown, with no guessed switches.
+- `New-SWPackage` creates a PSAppDeployToolkit 4.1.8 package with PSADT's own template and fills in install, uninstall and repair. It uses the PowerShell parser, and all installer metadata is quoted.
+- `Test-SWPackage` proves a package in Windows Sandbox: install, detect, uninstall, detect gone. The detection rule is the MSI ProductCode, or a registry rule on the uninstall entry the install created. When an app registers under another name, the uninstall step is corrected and the whole test runs again. A `Local` test host runs the same proof on disposable machines such as CI runners.
+- `New-SWIntuneWin` builds the `.intunewin` with Microsoft's IntuneWinAppUtil 1.8.7. It is pinned by commit and SHA256, and its signature is checked before every use. Only a package that passed and hasn't changed since is built.
+- `Export-SWReport` writes `report.md` for change requests and `intune.json` with Microsoft Graph `win32LobApp` property names.
+- `Invoke-Silentwrap` runs all five steps in one command.
+- CI on GitHub's Windows runners in Windows PowerShell 5.1 and PowerShell 7. It runs unit tests, integration tests on real installers with the real PSADT and IntuneWinAppUtil, PSScriptAnalyzer, and an end-to-end job that installs and uninstalls four real apps.
+
+### Found by testing real apps
+
+- The NSIS uninstaller hands over to a copy of itself and exits at once. The generated uninstall now waits for child processes.
+- Apps often register under a different name and version than their installer reports (Notepad++ "8.991" registers as "Notepad++ (64-bit x64)" 8.9.9.1). The uninstall name is corrected by test, and the Intune version and publisher use the registered values.
+- Windows PowerShell 5.1 puts an internal "System error" in a caller's `-ErrorVariable` after `Select-Object -First`, so the module doesn't use it.

@@ -153,7 +153,7 @@ Each phase ends with passing tests on GitHub Actions and a short review before t
 | 2 (built) | `New-SWPackage` (PSADT v4) | Generated packages pass PSScriptAnalyzer and load PSADT without errors. |
 | 3 (built; Sandbox run on a PC pending) | `Test-SWPackage` with the Sandbox and Local test hosts | The `.wsb` and harness are covered by unit tests; CI proves a real MSI and a real `.exe` end to end with the Local host; one manual Sandbox run on a Windows PC. |
 | 4 (built) | `New-SWIntuneWin`, `Export-SWReport` | Pinned download, hash and signature checks tested (including a tampered file being refused). Report and `intune.json` match the test result. |
-| 5 | `Invoke-Silentwrap`, docs, v0.1.0 | The README walk-through works from a clean Windows PC. |
+| 5 (built; tag after the PC check) | `Invoke-Silentwrap`, docs, v0.1.0 | The README walk-through works from a clean Windows PC. |
 
 ### Notes from building Phase 2
 
@@ -177,6 +177,13 @@ Each phase ends with passing tests on GitHub Actions and a short review before t
 - `Test-SWPackage` saves a hash of the Package folder. `New-SWIntuneWin` refuses to build when the last test failed or the folder has changed since, so the `.intunewin` is always the package that was proven.
 - `intune.json` uses the property names of Microsoft Graph's `win32LobApp`, so a later upload step can send it as it is. Architecture is `x64` only, because the test ran on 64-bit Windows; the minimum OS is left to the admin.
 - `report.md` is written for every package, passed or failed, for change requests. Values from the installer are escaped (backslash escapes in text, no backticks in code spans).
+
+### Notes from building Phase 5
+
+- `Invoke-Silentwrap` runs the five steps and always writes the report. It stops at an Unknown installer and builds no `.intunewin` when the test fails.
+- The Intune version and publisher are the values the app registered in Add or Remove Programs during the test, which can differ from the installer's own metadata (Notepad++ "8.991" vs 8.9.9.1). The report shows both when they differ.
+- The end-to-end CI job now runs `Invoke-Silentwrap` itself, so CI runs the command the README tells people to use.
+- Release check still open: one run with the Windows Sandbox test host on a physical Windows PC, then tag v0.1.0.
 
 ## Testing and CI
 
