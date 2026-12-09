@@ -276,13 +276,24 @@ Describe 'Get-SWInstallerInfo' {
             $results = @(Get-SWInstallerInfo -Path $fixtures, $file.FullName -ErrorAction SilentlyContinue -ErrorVariable problems)
 
             $results.Count | Should -Be 1
-            # Windows PowerShell 5.1 can add more than one record to -ErrorVariable for one
-            # error written by a script module function, so check every record is about the folder.
-            $problems.Count | Should -BeGreaterThan 0
             $details = ($problems | ForEach-Object { '[{0}] {1}' -f $_.GetType().Name, $_ }) -join ' | '
-            foreach ($problem in $problems) {
-                "$problem" | Should -Match 'is a folder' -Because "every error should be about the folder. Errors: $details"
-            }
+            $problems.Count | Should -Be 1 -Because "only the folder error is expected. Errors: $details"
+            "$($problems[0])" | Should -Match 'is a folder'
+        }
+
+        It 'records no errors for a valid installer' -ForEach @(
+            @{ Kind = 'Nsis' }
+            @{ Kind = 'WixBurn' }
+            @{ Kind = 'Msi' }
+        ) {
+            # Guards against internal exceptions leaking into -ErrorVariable, which
+            # Select-Object -First does in Windows PowerShell 5.1.
+            $file = New-SWTestInstaller -Kind $Kind -Directory $fixtures
+
+            Get-SWInstallerInfo -Path $file.FullName -ErrorVariable problems | Out-Null
+
+            $details = ($problems | ForEach-Object { '[{0}] {1}' -f $_.GetType().Name, $_ }) -join ' | '
+            $problems.Count | Should -Be 0 -Because "no errors are expected. Errors: $details"
         }
 
         It 'writes an error for a missing file' {

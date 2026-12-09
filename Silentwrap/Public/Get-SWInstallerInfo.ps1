@@ -116,7 +116,7 @@ function Get-SWInstallerInfo {
             finally {
                 $stream.Dispose()
             }
-            $msiMarker = $msiRule.Markers | Where-Object { $_.Kind -eq 'FileHeader' } | Select-Object -First 1
+            $msiMarker = @($msiRule.Markers | Where-Object { $_.Kind -eq 'FileHeader' })[0]
             $msiHeader = ConvertTo-SWMarkerByte -Marker $msiMarker
             $isCompoundFile = $headerLength -eq 8 -and [System.BitConverter]::ToString($header) -eq [System.BitConverter]::ToString($msiHeader)
 

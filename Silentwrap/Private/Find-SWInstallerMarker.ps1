@@ -107,8 +107,11 @@ function Find-SWInstallerMarker {
         foreach ($marker in $typeRule.Markers) {
             switch ($marker.Kind) {
                 'PeSection' {
-                    $section = $PeInfo.Sections | Where-Object { $_.Name -eq $marker.Value } | Select-Object -First 1
-                    if ($section) {
+                    # No Select-Object -First here: in Windows PowerShell 5.1 it leaks a
+                    # StopUpstreamCommandsException into the caller's -ErrorVariable.
+                    $sections = @($PeInfo.Sections | Where-Object { $_.Name -eq $marker.Value })
+                    if ($sections.Count -gt 0) {
+                        $section = $sections[0]
                         $markerMatches.Add([pscustomobject]@{
                                 InstallerType = $typeRule.Id
                                 Marker        = $marker.Name
