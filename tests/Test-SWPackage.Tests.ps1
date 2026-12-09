@@ -177,10 +177,10 @@ Describe 'Test-SWPackage' {
 
             $scriptText = [System.IO.File]::ReadAllText($package.ScriptPath)
             (Get-SWTestCommandCall -ScriptText $scriptText -FunctionName 'Uninstall-ADTDeployment').Text |
-                Should -Contain "Uninstall-ADTApplication -Name 'Contoso Editor (64-bit)' -NameMatch Exact -ApplicationType EXE -ArgumentList '/S'"
+                Should -Contain "Uninstall-ADTApplication -Name 'Contoso Editor (64-bit)' -NameMatch Exact -ApplicationType EXE -ArgumentList '/S' -WaitForChildProcesses"
             $metadata = Get-Content -LiteralPath (Join-Path $package.Path 'silentwrap.json') -Raw | ConvertFrom-Json
             $metadata.App.UninstallDisplayName | Should -Be 'Contoso Editor (64-bit)'
-            $metadata.Deployment.Uninstall | Should -Contain "Uninstall-ADTApplication -Name 'Contoso Editor (64-bit)' -NameMatch Exact -ApplicationType EXE -ArgumentList '/S'"
+            $metadata.Deployment.Uninstall | Should -Contain "Uninstall-ADTApplication -Name 'Contoso Editor (64-bit)' -NameMatch Exact -ApplicationType EXE -ArgumentList '/S' -WaitForChildProcesses"
             ($metadata.Warnings -join "`n") | Should -Not -Match 'not confirmed until the Sandbox test'
         }
 
@@ -259,7 +259,7 @@ Describe 'Test host helpers' {
             $script = @(
                 'function Install-ADTDeployment { Start-ADTProcess -FilePath a.exe }'
                 'function Uninstall-ADTDeployment {'
-                "    Uninstall-ADTApplication -Name 'Old Name' -NameMatch Exact -ApplicationType EXE -ArgumentList '/S'"
+                "    Uninstall-ADTApplication -Name 'Old Name' -NameMatch Exact -ApplicationType EXE -ArgumentList '/S' -WaitForChildProcesses"
                 '}'
             ) -join "`r`n"
         }

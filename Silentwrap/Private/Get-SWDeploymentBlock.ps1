@@ -15,7 +15,9 @@ function Get-SWDeploymentBlock {
 
     EXE: Start-ADTProcess runs the installer from the Files folder with the
     documented switches. Uninstall-ADTApplication finds the app by its exact
-    name in Add or Remove Programs and runs its uninstaller.
+    name in Add or Remove Programs and runs its uninstaller. When the rules
+    say the uninstaller hands over to another process (NSIS), it also waits
+    for child processes.
 
     .PARAMETER InstallerType
     The detected installer type, for example Msi or Nsis.
@@ -116,6 +118,10 @@ function Get-SWDeploymentBlock {
     }
     else {
         $uninstallNote = '## Silentwrap: uninstall the app registered under this exact name, with the arguments from its uninstall registry entry.'
+    }
+    $rule = Get-SWInstallerRule -Id $InstallerType
+    if ($rule -and $rule.ContainsKey('UninstallWaitsForChildProcesses') -and $rule.UninstallWaitsForChildProcesses) {
+        $uninstallCommand += ' -WaitForChildProcesses'
     }
     $typeName = ConvertTo-SWCommentText -Value $InstallerType
 

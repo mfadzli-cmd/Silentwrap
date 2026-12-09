@@ -45,7 +45,8 @@ function Get-SWHarnessValue {
     if ($null -eq $InputObject) {
         return $null
     }
-    if ($InputObject -is [hashtable]) {
+    # IDictionary covers both @{} and [ordered]@{}, which the rule is built as.
+    if ($InputObject -is [System.Collections.IDictionary]) {
         return $InputObject[$Name]
     }
     $property = $InputObject.PSObject.Properties[$Name]

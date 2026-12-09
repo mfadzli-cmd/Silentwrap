@@ -12,6 +12,9 @@
 #               Hex, or Text with Encoding Ascii or Utf16 (UTF-16LE, used in
 #               version info and other resources).
 #
+# UninstallWaitsForChildProcesses (optional): the uninstaller starts another
+# process and exits before the uninstall is done, so PSADT must wait for it.
+#
 # Confidence is High, Medium or Low. When markers of several types are found,
 # the type with the highest confidence wins. On a tie, the type listed first
 # wins, which is why bundle formats come before the formats they can contain.
@@ -59,10 +62,14 @@
             )
             InstallArguments   = '/S'
             UninstallArguments = '/S'
+            # The NSIS uninstaller copies itself to a temp folder, starts that copy
+            # and exits at once. PSADT must wait for the copy to finish.
+            UninstallWaitsForChildProcesses = $true
             Documentation      = 'https://nsis.sourceforge.io/Docs/Chapter3.html'
             Notes              = @(
                 'The /S switch is case-sensitive.'
                 'The uninstaller is a separate file. Its path is read from the uninstall registry key after install.'
+                'The uninstaller hands over to a copy of itself and exits at once, so PSADT waits for its child processes (-WaitForChildProcesses).'
             )
         }
         @{

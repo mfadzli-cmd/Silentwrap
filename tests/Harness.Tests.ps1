@@ -151,6 +151,13 @@ Describe 'Test-SWDetectionRule' {
         Test-SWDetectionRule -Rule $rule -Snapshot @() | Should -BeFalse
     }
 
+    It 'works with the rule ConvertTo-SWDetectionRule makes (an ordered dictionary)' {
+        $rule = ConvertTo-SWDetectionRule -Entry (New-Entry -KeyName 'Exe App' -DisplayName 'Exe App' -DisplayVersion '2.5.0' -View '32')
+
+        Test-SWDetectionRule -Rule $rule -Snapshot $snapshot | Should -BeTrue
+        Test-SWDetectionRule -Rule $rule -Snapshot @() | Should -BeFalse
+    }
+
     It 'works with a rule read back from JSON' {
         $rule = '{"Type":"Registry","KeyPath":"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Exe App","Check32BitOn64System":true,"Operator":"VersionGreaterThanOrEqual","Value":"2.5.0"}' | ConvertFrom-Json
 

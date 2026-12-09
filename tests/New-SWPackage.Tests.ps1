@@ -78,7 +78,7 @@ Describe 'New-SWPackage' {
 
         It 'uninstalls by the exact app name with the uninstall switches' {
             $calls = Get-SWTestCommandCall -ScriptText $scriptText -FunctionName 'Uninstall-ADTDeployment'
-            $calls.Text | Should -Contain "Uninstall-ADTApplication -Name 'Contoso Editor' -NameMatch Exact -ApplicationType EXE -ArgumentList '/S'"
+            $calls.Text | Should -Contain "Uninstall-ADTApplication -Name 'Contoso Editor' -NameMatch Exact -ApplicationType EXE -ArgumentList '/S' -WaitForChildProcesses"
         }
 
         It 'repairs by running the installer again' {
@@ -165,6 +165,14 @@ Describe 'New-SWPackage' {
     }
 
     Context 'Other installer types' {
+        It 'waits for child processes only for uninstallers that need it' {
+            $nsis = New-SWPackage -InstallerInfo (Get-TestInfo -Kind Nsis -Set @{ ProductName = 'Nsis App'; ProductVersion = '1.0' }) -OutputPath $output
+            $inno = New-SWPackage -InstallerInfo (Get-TestInfo -Kind InnoSetup -Set @{ ProductName = 'Inno App'; ProductVersion = '1.0' }) -OutputPath $output
+
+            (Get-SWTestCommandCall -ScriptText (Get-Script $nsis) -FunctionName 'Uninstall-ADTDeployment').Text | Should -Match '-WaitForChildProcesses$'
+            (Get-SWTestCommandCall -ScriptText (Get-Script $inno) -FunctionName 'Uninstall-ADTDeployment').Text | Should -Not -Match 'WaitForChildProcesses'
+        }
+
         It 'leaves out uninstall arguments when the rules have none (InstallShield)' {
             $info = Get-TestInfo -Kind InstallShield -Set @{ ProductName = 'Contoso Suite'; ProductVersion = '5.0' }
 
