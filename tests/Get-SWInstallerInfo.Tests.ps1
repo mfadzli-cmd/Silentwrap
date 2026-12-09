@@ -276,8 +276,11 @@ Describe 'Get-SWInstallerInfo' {
             $results = @(Get-SWInstallerInfo -Path $fixtures, $file.FullName -ErrorAction SilentlyContinue -ErrorVariable problems)
 
             $results.Count | Should -Be 1
-            $problems.Count | Should -Be 1
-            "$($problems[0])" | Should -Match 'is a folder'
+            # Windows PowerShell 5.1 adds an error written by a script module function to
+            # -ErrorVariable twice (fixed in PowerShell 6), so compare the distinct messages.
+            $messages = @($problems | ForEach-Object { "$_" } | Select-Object -Unique)
+            $messages.Count | Should -Be 1
+            $messages[0] | Should -Match 'is a folder'
         }
 
         It 'writes an error for a missing file' {

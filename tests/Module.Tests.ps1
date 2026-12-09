@@ -2,7 +2,9 @@ BeforeDiscovery {
     $root = Join-Path $PSScriptRoot '..'
     $publicFunctions = Get-ChildItem -LiteralPath (Join-Path $root 'Silentwrap/Public') -Filter '*.ps1' |
         ForEach-Object { @{ Name = $_.BaseName } }
-    $sourceFiles = Get-ChildItem -LiteralPath $root -Recurse -File -Include '*.ps1', '*.psm1', '*.psd1' |
+    # Filter on Extension: Windows PowerShell 5.1 ignores -Include when -LiteralPath is used.
+    $sourceFiles = Get-ChildItem -LiteralPath $root -Recurse -File |
+        Where-Object { $_.Extension -in @('.ps1', '.psm1', '.psd1') } |
         Where-Object { $_.FullName -notmatch '[\\/](\.git|out|output|tools|TestResults)[\\/]' } |
         ForEach-Object { @{ Name = $_.FullName.Substring((Resolve-Path $root).Path.Length + 1); Path = $_.FullName } }
 }
