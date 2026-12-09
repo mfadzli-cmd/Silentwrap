@@ -397,6 +397,11 @@ function Invoke-SWHarness {
             $failures.Add('Could not copy the logs: ' + $_.Exception.Message)
         }
 
+        # The work folder is only a copy of the package; the results and logs are kept.
+        if ($config.WorkPath -and (Test-Path -LiteralPath ([string]$config.WorkPath))) {
+            Remove-Item -LiteralPath ([string]$config.WorkPath) -Recurse -Force -ErrorAction SilentlyContinue
+        }
+
         $result.Failures = $failures.ToArray()
         $result.Passed = ($failures.Count -eq 0)
         $result.FinishedAt = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')

@@ -107,7 +107,7 @@ jobs:
           name: end-to-end-${{ matrix.shell }}
           path: |
             TestResults/
-            ${{ runner.temp }}/silentwrap-e2e/*/Tests/
+            ${{ runner.temp }}/silentwrap-e2e/*/Tests/*/results/
             ${{ runner.temp }}/silentwrap-e2e/*/silentwrap.json
             ${{ runner.temp }}/silentwrap-e2e/*/report.md
             ${{ runner.temp }}/silentwrap-e2e/*/intune.json
