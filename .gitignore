@@ -1,0 +1,18 @@
+# macOS
+.DS_Store
+
+# Build and test output
+/out/
+/output/
+*.intunewin
+*.log
+TestResults/
+
+# Downloaded tools (IntuneWinAppUtil.exe is fetched from Microsoft, never committed)
+/tools/
+
+# Local settings and secrets
+*.local.json
+.env
+.claude/settings.local.json
+.claude/launch.json
