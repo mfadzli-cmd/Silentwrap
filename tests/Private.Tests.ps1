@@ -265,3 +265,59 @@ Describe 'Get-SWPsadtModule' {
         { InModuleScope Silentwrap { Get-SWPsadtModule } } | Should -Throw '*needs version 4.1.8 with GUID*'
     }
 }
+
+Describe 'Resolve-SWProductVersion' {
+    It 'uses the version numbers when the text is a different plain version' {
+        $result = InModuleScope Silentwrap {
+            Resolve-SWProductVersion -VersionInfo ([pscustomobject]@{ ProductVersion = '8.991'; ProductVersionNumber = '8.9.9.1'; FileVersion = '8.9.9.1' })
+        }
+
+        $result.Version | Should -BeExactly '8.9.9.1'
+        $result.Note | Should -Match "text is '8\.991'.*numbers are 8\.9\.9\.1"
+    }
+
+    It 'keeps the text when it agrees with the numbers' -ForEach @(
+        @{ Text = '2.16.60.2'; Number = '2.16.60.2' }
+        @{ Text = '8.9'; Number = '8.9.0.0' }
+        @{ Text = '1.2.3'; Number = '1.2.3.0' }
+    ) {
+        $result = InModuleScope Silentwrap -Parameters @{ Text = $Text; Number = $Number } {
+            Resolve-SWProductVersion -VersionInfo ([pscustomobject]@{ ProductVersion = $Text; ProductVersionNumber = $Number; FileVersion = $null })
+        }
+
+        $result.Version | Should -BeExactly $Text
+        $result.Note | Should -BeNullOrEmpty
+    }
+
+    It 'keeps text that is not a plain version' {
+        $result = InModuleScope Silentwrap {
+            Resolve-SWProductVersion -VersionInfo ([pscustomobject]@{ ProductVersion = '4.1.8+af17af7'; ProductVersionNumber = '4.1.8.0'; FileVersion = $null })
+        }
+
+        $result.Version | Should -BeExactly '4.1.8+af17af7'
+        $result.Note | Should -BeNullOrEmpty
+    }
+
+    It 'keeps the text when there are no version numbers' {
+        $result = InModuleScope Silentwrap {
+            Resolve-SWProductVersion -VersionInfo ([pscustomobject]@{ ProductVersion = '8.991'; ProductVersionNumber = $null; FileVersion = $null })
+        }
+
+        $result.Version | Should -BeExactly '8.991'
+    }
+
+    It 'falls back to the file version without product version text' {
+        $result = InModuleScope Silentwrap {
+            Resolve-SWProductVersion -VersionInfo ([pscustomobject]@{ ProductVersion = $null; ProductVersionNumber = $null; FileVersion = '3.0.1' })
+        }
+
+        $result.Version | Should -BeExactly '3.0.1'
+    }
+
+    It 'returns no version without version information' {
+        $result = InModuleScope Silentwrap { Resolve-SWProductVersion -VersionInfo $null }
+
+        $result.Version | Should -BeNullOrEmpty
+        $result.Note | Should -BeNullOrEmpty
+    }
+}

@@ -37,5 +37,16 @@ function Get-SWVersionInfo {
         }
         $result[$name] = $value
     }
+
+    # The product version as numbers (the fixed part of the version resource).
+    # Some installers write a different text: Notepad++ 8.9.9.1 says '8.991'.
+    $number = $null
+    if ($null -ne $info) {
+        $parts = @($info.ProductMajorPart, $info.ProductMinorPart, $info.ProductBuildPart, $info.ProductPrivatePart)
+        if (($parts | Measure-Object -Sum).Sum -gt 0) {
+            $number = $parts -join '.'
+        }
+    }
+    $result['ProductVersionNumber'] = $number
     return [pscustomobject]$result
 }

@@ -182,9 +182,10 @@ function Get-SWInstallerInfo {
                     if (-not $info.ProductName) {
                         $info.ProductName = $version.FileDescription
                     }
-                    $info.ProductVersion = $version.ProductVersion
-                    if (-not $info.ProductVersion) {
-                        $info.ProductVersion = $version.FileVersion
+                    $productVersion = Resolve-SWProductVersion -VersionInfo $version
+                    $info.ProductVersion = $productVersion.Version
+                    if ($productVersion.Note) {
+                        $notes.Add($productVersion.Note)
                     }
                     $info.Publisher = $version.CompanyName
 

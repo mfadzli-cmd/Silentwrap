@@ -47,6 +47,9 @@ Describe 'Detection of real installers' -Tag 'Integration' {
             }
             $result.ProductVersion | Should -Not -BeNullOrEmpty
             $result.Publisher | Should -Not -BeNullOrEmpty
+            if ($_.ContainsKey('ExpectedVersion')) {
+                $result.ProductVersion | Should -BeExactly $_.ExpectedVersion
+            }
         }
 
         It 'prints the full result for the CI log' {

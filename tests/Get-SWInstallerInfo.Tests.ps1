@@ -74,6 +74,26 @@ Describe 'Get-SWInstallerInfo' {
             $result.Warnings | Should -Match 'No known installer markers'
         }
 
+        It 'uses the version numbers when the version text differs, as Notepad++ does' {
+            Mock -ModuleName Silentwrap Get-SWVersionInfo {
+                [pscustomobject]@{
+                    ProductName          = 'Notepad++'
+                    ProductVersion       = '8.991'
+                    FileDescription      = 'Notepad++ : a free (GNU) source code editor'
+                    FileVersion          = '8.9.9.1'
+                    CompanyName          = 'Don HO'
+                    Comments             = $null
+                    ProductVersionNumber = '8.9.9.1'
+                }
+            }
+            $file = New-SWTestInstaller -Kind Nsis -Directory $fixtures
+
+            $result = Get-SWInstallerInfo -Path $file.FullName
+
+            $result.ProductVersion | Should -BeExactly '8.9.9.1'
+            ($result.Notes -join "`n") | Should -Match "version text is '8\.991'"
+        }
+
         It 'falls back to the file name for the product name' {
             $file = New-SWTestInstaller -Kind PlainExe -Directory $fixtures
 

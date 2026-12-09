@@ -21,4 +21,5 @@ The first complete version: installer to tested Intune package.
 - The NSIS uninstaller hands over to a copy of itself and exits at once. The generated uninstall now waits for child processes.
 - Apps often register under a different name and version than their installer reports (Notepad++ "8.991" registers as "Notepad++ (64-bit x64)" 8.9.9.1). The uninstall name is corrected by test, and the Intune version and publisher use the registered values.
 - Both real `.exe` installers tested in Windows Sandbox needed that correction, so it now happens inside the same test run, before the uninstall, instead of in a second full run. Silentwrap checks that the corrected package is byte for byte the script that ran, and falls back to a second run if not.
+- An executable's version text can differ from its version numbers (Notepad++ 8.9.9.1 says "8.991"), which put the wrong version in the package folder name. When the text is a plain version that disagrees with the numbers, the numbers are used, and a note says so.
 - Windows PowerShell 5.1 puts an internal "System error" in a caller's `-ErrorVariable` after `Select-Object -First`, so the module doesn't use it.

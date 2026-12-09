@@ -13,6 +13,8 @@
             Url          = 'https://github.com/notepad-plus-plus/notepad-plus-plus/releases/download/v8.9.9.1/npp.8.9.9.1.Installer.x64.exe'
             Sha256       = 'CE3267F5C4E7E42F847E00F4B20234DA6150647203033CDDE34A69593EFC3152'
             ExpectedType = 'Nsis'
+            # Its version text says '8.991'; the version numbers say 8.9.9.1.
+            ExpectedVersion = '8.9.9.1'
             Markers      = @('NSIS header signature')
             EndToEnd     = $true
         }

@@ -16,9 +16,9 @@ Silentwrap turns a Windows installer (`.msi` or `.exe`) into an Intune Win32 app
 For each installer, Silentwrap creates one folder:
 
 ```text
-C:\Packages\Notepad_8.991\
+C:\Packages\Notepad_8.9.9.1\
     Package\                     the PSAppDeployToolkit v4 package (the content of the .intunewin)
-    Output\Notepad_8.991.intunewin
+    Output\Notepad_8.9.9.1.intunewin
     report.md                    the test report, for a change request
     intune.json                  the Intune app settings, with Microsoft Graph property names
     silentwrap.json              everything Silentwrap detected, generated and tested
@@ -50,12 +50,12 @@ While it runs, it prints one line per step and shows a progress bar during the S
 Silentwrap 0.1.0: npp.8.9.9.1.Installer.x64.exe
 [1/5] Identify  Nsis installer, High confidence.
                 Silent install switches: /S
-[2/5] Package   Notepad++ 8.991: C:\Packages\Notepad_8.991
+[2/5] Package   Notepad++ 8.9.9.1: C:\Packages\Notepad_8.9.9.1
 [3/5] Test      Installing and uninstalling in Windows Sandbox. This usually takes a few minutes.
                 Passed: installed in 11.1 s, detected, uninstalled in 7.7 s, gone.
                 Registered as 'Notepad++ (64-bit x64)', so the uninstall step was corrected.
-[4/5] Build     C:\Packages\Notepad_8.991\Output\Invoke-AppDeployToolkit.intunewin
-[5/5] Report    C:\Packages\Notepad_8.991\report.md
+[4/5] Build     C:\Packages\Notepad_8.9.9.1\Output\Notepad_8.9.9.1.intunewin
+[5/5] Report    C:\Packages\Notepad_8.9.9.1\report.md
 
 PASSED  Notepad++ 8.9.9.1 is ready for Intune. The settings to enter are in intune.json.
 ```
