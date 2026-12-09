@@ -1,5 +1,7 @@
 Set-StrictMode -Version 2.0
 
+$script:SWModuleRoot = $PSScriptRoot
+
 # Private helpers first, then the public commands that use them.
 foreach ($folder in @('Private', 'Public')) {
     $folderPath = Join-Path -Path $PSScriptRoot -ChildPath $folder
@@ -21,6 +23,9 @@ $script:SWDependencies = Import-PowerShellDataFile -LiteralPath (Join-Path -Path
 Update-TypeData -TypeName 'Silentwrap.InstallerInfo' -DefaultDisplayPropertySet @(
     'FileName', 'InstallerType', 'Confidence', 'ProductName', 'ProductVersion', 'InstallArguments'
 ) -Force
+Update-TypeData -TypeName 'Silentwrap.TestResult' -DefaultDisplayPropertySet @(
+    'AppName', 'Passed', 'TestHost', 'InstallOutcome', 'DetectedAfterInstall', 'UninstallOutcome', 'DetectedAfterUninstall', 'Failures'
+) -Force
 Update-TypeData -TypeName 'Silentwrap.Package' -DefaultDisplayPropertySet @(
     'AppName', 'AppVersion', 'InstallerType', 'PackagePath', 'InstallCommand'
 ) -Force
@@ -28,4 +33,5 @@ Update-TypeData -TypeName 'Silentwrap.Package' -DefaultDisplayPropertySet @(
 Export-ModuleMember -Function @(
     'Get-SWInstallerInfo'
     'New-SWPackage'
+    'Test-SWPackage'
 )

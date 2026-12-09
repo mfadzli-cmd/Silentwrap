@@ -151,7 +151,7 @@ Each phase ends with passing tests on GitHub Actions and a short review before t
 |---|---|---|
 | 1 (built) | Module skeleton, `InstallerRules.psd1`, `Get-SWInstallerInfo`, CI | Detection works for all five types. Unit tests use small test files generated during the test run. A separate CI job downloads a few real installers (pinned URLs and hashes, not committed) and checks they are detected correctly. CI runs on Windows PowerShell 5.1 and PowerShell 7, plus PSScriptAnalyzer. |
 | 2 (built) | `New-SWPackage` (PSADT v4) | Generated packages pass PSScriptAnalyzer and load PSADT without errors. |
-| 3 | `Test-SWPackage` with the Sandbox and Local test hosts | The `.wsb` and harness are covered by unit tests; CI proves a real MSI and a real `.exe` end to end with the Local host; one manual Sandbox run on a Windows PC. |
+| 3 (built; Sandbox run on a PC pending) | `Test-SWPackage` with the Sandbox and Local test hosts | The `.wsb` and harness are covered by unit tests; CI proves a real MSI and a real `.exe` end to end with the Local host; one manual Sandbox run on a Windows PC. |
 | 4 | `New-SWIntuneWin`, `Export-SWReport` | Pinned download, hash and signature checks tested (including a tampered file being refused). Report and `intune.json` match the test result. |
 | 5 | `Invoke-Silentwrap`, docs, v0.1.0 | The README walk-through works from a clean Windows PC. |
 
@@ -162,6 +162,14 @@ Each phase ends with passing tests on GitHub Actions and a short review before t
 - EXE uninstall finds the app by its exact name in Add or Remove Programs. Until Phase 3 confirms that name in the Sandbox, it comes from the installer's version info.
 - Values read from an installer are untrusted. They are always written as single-quoted string literals, with every kind of quote doubled and control characters removed. Tests check that hostile names stay text.
 - PSADT's template is signed. Silentwrap removes the signature block from the edited script, because it would no longer be valid, and says so in the result.
+
+### Notes from building Phase 3
+
+- The harness (`Silentwrap/Harness/Invoke-SWHarness.ps1`) is one self-contained file for Windows PowerShell 5.1, because Windows Sandbox has no PowerShell 7. It copies the package to a local folder (as Intune does), so the read-only mapping is never written to.
+- Detection rules: MSI uses the ProductCode. EXE uses a registry rule on the uninstall entry the install created: `DisplayVersion` greater than or equal to the version seen, or "key exists" when the version is not a number. Hidden entries (`SystemComponent = 1`, such as the MSIs inside a Burn bundle) are skipped. An install that only registers under HKCU is reported as a per-user install.
+- When an EXE registers under another name than expected, the `-Name` in the script is corrected with the parser and the whole test runs again. On the Local host the leftover app is first removed with the corrected script, so the second run starts clean.
+- The harness always writes `result.json`, even when it fails, and refuses to test when the app is already installed, because that would prove nothing.
+- The Local test host runs only with `SILENTWRAP_DISPOSABLE_MACHINE=1` and as an administrator. The generic `CI` variable is not enough, because self-hosted runners are not disposable.
 
 ## Testing and CI
 

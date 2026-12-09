@@ -2,7 +2,8 @@
 #
 # These files are downloaded during the test run from the publisher's GitHub
 # releases and checked against the SHA256 digest that GitHub publishes for the
-# release asset. They are never committed. To update one, change the URL and
+# release asset. They are never committed. EndToEnd marks the ones that the
+# end-to-end tests install and uninstall on a CI runner. To update one, change the URL and
 # take the new digest from the release page or:
 #   gh api repos/<owner>/<repo>/releases/tags/<tag> --jq '.assets[] | .name + " " + .digest'
 @{
@@ -13,6 +14,7 @@
             Sha256       = 'CE3267F5C4E7E42F847E00F4B20234DA6150647203033CDDE34A69593EFC3152'
             ExpectedType = 'Nsis'
             Markers      = @('NSIS header signature')
+            EndToEnd     = $true
         }
         @{
             Name         = 'Notepad++ 8.9.9.1 MSI'
@@ -20,6 +22,7 @@
             Sha256       = 'E3B0607A092CE2604FBDAC027DB2C94915995E8E568EBD226F8C5493C2F61A80'
             ExpectedType = 'Msi'
             Markers      = @('Compound file header')
+            EndToEnd     = $true
         }
         @{
             Name         = 'WinMerge 2.16.60.2 installer'
@@ -27,6 +30,7 @@
             Sha256       = '7B31E9FE35C8BE9537237BA30A6B67941855FF0A47721432CC7DDE1743F20B34'
             ExpectedType = 'InnoSetup'
             Markers      = @('Inno Setup data header')
+            EndToEnd     = $true
         }
         @{
             Name         = '7-Zip 26.06 MSI'
@@ -34,6 +38,7 @@
             Sha256       = '6DC822569E777D9A3ECD5FFCBC22B55600AF87E6C5D9810A64E8566CF5A4AF9F'
             ExpectedType = 'Msi'
             Markers      = @('Compound file header')
+            EndToEnd     = $false # GitHub's Windows runners already have 7-Zip installed.
         }
         @{
             # 7-Zip uses its own installer format, which Silentwrap does not know yet.
@@ -43,6 +48,7 @@
             Sha256       = '9B697F65ECC2D9B0152F5EE96D72DDE522A7827690349D9307935DACF40F42EC'
             ExpectedType = 'Unknown'
             Markers      = @()
+            EndToEnd     = $false
         }
         @{
             Name         = 'WiX 7.0.1 Additional Tools bundle'
@@ -50,6 +56,7 @@
             Sha256       = 'E5572E8E83BE61708ED987BF80CA53FAE60BB26935461717ABCFCFC46035E158'
             ExpectedType = 'WixBurn'
             Markers      = @('.wixburn PE section')
+            EndToEnd     = $true
         }
     )
 }

@@ -13,3 +13,17 @@ function Test-SWIsWindows {
 
     return [System.Environment]::OSVersion.Platform -eq [System.PlatformID]::Win32NT
 }
+
+function Test-SWIsElevated {
+    <#
+    .SYNOPSIS
+    Returns $true when PowerShell runs as an administrator on Windows.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param()
+
+    $identity = [System.Security.Principal.WindowsIdentity]::GetCurrent()
+    $principal = New-Object -TypeName System.Security.Principal.WindowsPrincipal -ArgumentList $identity
+    return $principal.IsInRole([System.Security.Principal.WindowsBuiltInRole]::Administrator)
+}

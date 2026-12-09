@@ -3,14 +3,15 @@
 Runs the Pester tests.
 
 .DESCRIPTION
-By default runs the unit tests and leaves out the Integration tests, which
-download real installers. Results are written to TestResults/ in NUnit XML.
+By default runs the unit tests. It leaves out the Integration tests, which
+download real installers, and the EndToEnd tests, which install and
+uninstall real apps on this machine (CI runners only). Results are written to TestResults/ in NUnit XML.
 
 .PARAMETER Tag
 Runs only tests with these tags, for example Integration.
 
 .PARAMETER ExcludeTag
-Leaves out tests with these tags. Defaults to Integration.
+Leaves out tests with these tags. Defaults to Integration and EndToEnd.
 
 .PARAMETER CI
 Exits with a non-zero code when a test fails, for the CI pipeline.
@@ -25,7 +26,7 @@ Exits with a non-zero code when a test fails, for the CI pipeline.
 param(
     [string[]]$Tag,
 
-    [string[]]$ExcludeTag = @('Integration'),
+    [string[]]$ExcludeTag = @('Integration', 'EndToEnd'),
 
     [switch]$CI
 )

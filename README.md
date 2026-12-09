@@ -4,7 +4,7 @@
 
 Silentwrap turns a Windows installer (`.msi` or `.exe`) into an Intune Win32 app package that has already been tested. It works out the silent install and uninstall commands, runs them in Windows Sandbox, checks that the app is detected after install and gone after uninstall, and only then builds the `.intunewin` package, the Intune fields and a test report.
 
-> **Status:** early work in progress. Nothing here is ready to use yet. Phases 1 and 2 of 5 (installer detection, PSADT package generation) are built; see [the plan](docs/PLAN.md).
+> **Status:** early work in progress. Nothing here is ready to use yet. Phases 1 to 3 of 5 (detection, PSADT package generation, testing) are built; see [the plan](docs/PLAN.md).
 
 ## How it works
 
@@ -38,10 +38,10 @@ Silentwrap is a PowerShell module for Windows PowerShell 5.1 and PowerShell 7.
 ```powershell
 Import-Module ./Silentwrap/Silentwrap.psd1
 Get-SWInstallerInfo -Path .\setup.exe
-New-SWPackage -Path .\setup.exe -OutputPath C:\Packages
+New-SWPackage -Path .\setup.exe -OutputPath C:\Packages | Test-SWPackage
 ```
 
-`New-SWPackage` needs Windows. The first time it runs, it saves the pinned PSAppDeployToolkit version from the PowerShell Gallery to `%LOCALAPPDATA%\Silentwrap`.
+`New-SWPackage` and `Test-SWPackage` need Windows. `Test-SWPackage` needs the Windows Sandbox optional feature (Windows 10 or 11 Pro, Enterprise or Education). The first time `New-SWPackage` runs, it saves the pinned PSAppDeployToolkit version from the PowerShell Gallery to `%LOCALAPPDATA%\Silentwrap`.
 
 Run the tests and the script analyzer:
 
@@ -51,7 +51,7 @@ Run the tests and the script analyzer:
 ./build/Invoke-Analyzer.ps1                  # PSScriptAnalyzer
 ```
 
-GitHub Actions runs all three on Windows, in both Windows PowerShell 5.1 and PowerShell 7.
+GitHub Actions runs all three on Windows, in both Windows PowerShell 5.1 and PowerShell 7. It also runs an end-to-end job that packages real installers and proves them on the throwaway runner with the `Local` test host, because GitHub's runners cannot run Windows Sandbox.
 
 ## License
 
