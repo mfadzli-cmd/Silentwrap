@@ -38,6 +38,9 @@ Update-TypeData -TypeName 'Silentwrap.Result' -DefaultDisplayPropertySet @(
 Update-TypeData -TypeName 'Silentwrap.Package' -DefaultDisplayPropertySet @(
     'AppName', 'AppVersion', 'InstallerType', 'PackagePath', 'InstallCommand'
 ) -Force
+Update-TypeData -TypeName 'Silentwrap.Prerequisite' -DefaultDisplayPropertySet @(
+    'Status', 'Check', 'Detail'
+) -Force
 
 Export-ModuleMember -Function @(
     'Get-SWInstallerInfo'
@@ -46,4 +49,5 @@ Export-ModuleMember -Function @(
     'New-SWIntuneWin'
     'Export-SWReport'
     'Invoke-Silentwrap'
+    'Test-SWPrerequisite'
 )

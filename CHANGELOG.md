@@ -12,6 +12,8 @@ The first complete version: installer to tested Intune package.
 - `New-SWIntuneWin` builds the `.intunewin` with Microsoft's IntuneWinAppUtil 1.8.7. It is pinned by commit and SHA256, and its signature is checked before every use. Only a package that passed and hasn't changed since is built.
 - `Export-SWReport` writes `report.md` for change requests and `intune.json` with Microsoft Graph `win32LobApp` property names.
 - `Invoke-Silentwrap` runs all five steps in one command. It prints one status line per step, a progress bar during the test, and a PASSED or FAILED summary. `-Quiet` turns the status lines off.
+- `Test-SWPrerequisite` checks that a PC can run Silentwrap (Windows edition, virtualization, the Windows Sandbox feature, an open Sandbox, the execution policy, the cached tools and the download sites) and says how to fix each problem.
+- A Release workflow: tagging `v<version>` builds the module ZIP and its SHA256, creates the GitHub release from the CHANGELOG, and publishes to the PowerShell Gallery. `build/Invoke-SandboxSmokeTest.ps1` proves every test installer in Windows Sandbox before a release.
 - 7-Zip's own `.exe` installer is recognised (`/S` to install and uninstall).
 - `-InstallArguments` and `-UninstallArguments` on `New-SWPackage` and `Invoke-Silentwrap` package an installer Silentwrap doesn't recognise, with switches from the vendor's documentation. Silentwrap still doesn't guess: the report says the switches came from the user, and the test proves them.
 - CI on GitHub's Windows runners in Windows PowerShell 5.1 and PowerShell 7. It runs unit tests, integration tests on real installers with the real PSADT and IntuneWinAppUtil, PSScriptAnalyzer, and an end-to-end job that installs and uninstalls four real apps.

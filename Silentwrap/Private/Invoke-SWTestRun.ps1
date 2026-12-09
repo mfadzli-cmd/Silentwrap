@@ -165,7 +165,7 @@ function Test-SWSandboxAvailable {
     $executable = Join-Path -Path $env:WINDIR -ChildPath 'System32\WindowsSandbox.exe'
     $cli = Get-Command -Name 'wsb.exe' -ErrorAction SilentlyContinue
     if (-not (Test-Path -LiteralPath $executable -PathType Leaf) -and -not $cli) {
-        return 'Windows Sandbox is not turned on. Turn on the "Windows Sandbox" optional feature (Windows 10 or 11 Pro, Enterprise or Education) and restart.'
+        return 'Windows Sandbox is not turned on. Turn on the "Windows Sandbox" optional feature (Windows 10 or 11 Pro, Enterprise or Education) and restart. Run Test-SWPrerequisite to check everything Silentwrap needs.'
     }
     if (@(Get-SWSandboxProcess).Count -gt 0) {
         return 'Windows Sandbox is already running, and Windows allows only one at a time. Close it and try again.'

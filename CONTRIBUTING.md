@@ -57,4 +57,14 @@ Order matters: when markers of several types are found, the highest confidence w
 - CI runs the unit, integration and end-to-end tests in Windows PowerShell 5.1 and PowerShell 7, plus PSScriptAnalyzer. All must pass.
 - Add a line to the `CHANGELOG.md` section at the top for anything a user would notice.
 
+## Releasing
+
+For maintainers:
+
+1. On a Windows PC with Windows Sandbox, run `./build/Invoke-SandboxSmokeTest.ps1` in Windows PowerShell 5.1 and in PowerShell 7. Every installer must pass. Keep the `summary.md` it writes.
+2. Set `ModuleVersion` in `Silentwrap/Silentwrap.psd1`, and change the version's `CHANGELOG.md` heading from "(not yet tagged)" to the release date, for example `## 0.1.0 (2026-12-09)`. Merge that to `main`.
+3. Tag the merge commit `v<version>` and push the tag. The Release workflow runs the unit tests and PSScriptAnalyzer, builds the ZIP with `./build/Build-Release.ps1`, creates the GitHub release with the CHANGELOG section as its notes, and publishes the module to the PowerShell Gallery when the `PSGALLERY_API_KEY` secret is set.
+
+`./build/Build-Release.ps1` also runs locally, to check the release files before tagging.
+
 By contributing, you agree that your contribution is licensed under the [MIT licence](LICENSE).

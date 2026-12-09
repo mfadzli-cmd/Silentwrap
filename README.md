@@ -41,6 +41,8 @@ cd Silentwrap
 Set-ExecutionPolicy -Scope Process -ExecutionPolicy RemoteSigned   # this window only
 Import-Module .\Silentwrap\Silentwrap.psd1
 
+Test-SWPrerequisite      # checks Windows Sandbox, virtualization and the rest, and says how to fix what's missing
+
 Invoke-Silentwrap -Path C:\Installers\npp.8.9.9.1.Installer.x64.exe -OutputPath C:\Packages
 ```
 
@@ -200,6 +202,8 @@ If the app registered under a different name than expected (common for `.exe` in
 
 ## Troubleshooting
 
+Start with `Test-SWPrerequisite`. It checks the Windows edition, virtualization, the Windows Sandbox feature, a Sandbox that is already open, the execution policy and the download sites, and gives the fix for each problem.
+
 | Problem | What to do |
 |---|---|
 | "Windows Sandbox is not turned on" | Turn on the **Windows Sandbox** optional feature (Windows 10 or 11 Pro, Enterprise or Education), with virtualization enabled in the BIOS or UEFI, and restart. Windows Home doesn't have Windows Sandbox. |
@@ -242,7 +246,7 @@ Bug reports, new installer rules and fixes are welcome. Please read [CONTRIBUTIN
 ./build/Invoke-Analyzer.ps1                  # PSScriptAnalyzer
 ```
 
-GitHub Actions runs these on Windows in both Windows PowerShell 5.1 and PowerShell 7. A separate end-to-end job runs `Invoke-Silentwrap` on four real installers on the throwaway runner: the Notepad++ `.exe` and MSI, WinMerge, and WiX Additional Tools. It uses the `Local` test host and uploads the reports.
+GitHub Actions runs these on Windows in both Windows PowerShell 5.1 and PowerShell 7. GitHub's runners can't run Windows Sandbox, so before a release, run `./build/Invoke-SandboxSmokeTest.ps1` on a Windows PC to package and prove every test installer in the Sandbox. See [Releasing](CONTRIBUTING.md#releasing). A separate end-to-end job runs `Invoke-Silentwrap` on four real installers on the throwaway runner: the Notepad++ `.exe` and MSI, WinMerge, and WiX Additional Tools. It uses the `Local` test host and uploads the reports.
 
 ## License
 

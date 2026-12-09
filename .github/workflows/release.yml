@@ -1,0 +1,62 @@
+name: Release
+
+# Tag a commit on main as v<ModuleVersion> (for example v0.1.0) to release it.
+# The CHANGELOG section for that version becomes the release notes.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build, check and publish
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      # Actions are pinned to a commit SHA; the comment shows the release.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Run unit tests
+        run: ./build/Invoke-Tests.ps1 -CI
+
+      - name: Run PSScriptAnalyzer
+        run: ./build/Invoke-Analyzer.ps1
+
+      - name: Build the release files
+        id: build
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          $release = ./build/Build-Release.ps1 -Version $env:TAG
+          $release | Format-List | Out-String | Write-Host
+          "zip=$($release.ZipPath)" >> $env:GITHUB_OUTPUT
+          "hash=$($release.HashPath)" >> $env:GITHUB_OUTPUT
+          "notes=$($release.NotesPath)" >> $env:GITHUB_OUTPUT
+          "module=$($release.ModulePath)" >> $env:GITHUB_OUTPUT
+
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release create $env:TAG '${{ steps.build.outputs.zip }}' '${{ steps.build.outputs.hash }}' --title "Silentwrap $($env:TAG.TrimStart('v'))" --notes-file '${{ steps.build.outputs.notes }}' --verify-tag
+
+      - name: Publish to the PowerShell Gallery
+        env:
+          PSGALLERY_API_KEY: ${{ secrets.PSGALLERY_API_KEY }}
+        run: |
+          if (-not $env:PSGALLERY_API_KEY) {
+              Write-Host '::warning::PSGALLERY_API_KEY is not set, so the module was not published to the PowerShell Gallery.'
+              return
+          }
+          Publish-Module -Path '${{ steps.build.outputs.module }}' -NuGetApiKey $env:PSGALLERY_API_KEY -Repository PSGallery -ErrorAction Stop
