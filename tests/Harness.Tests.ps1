@@ -204,3 +204,43 @@ Describe 'ConvertTo-SWVersion' {
         ConvertTo-SWVersion $Text | Should -BeNullOrEmpty
     }
 }
+
+Describe 'Invoke-SWUninstallNameCorrection' {
+    BeforeAll {
+        # Test-SWPackage copies these next to the harness; here they come from the module folder.
+        . (Join-Path $PSScriptRoot '../Silentwrap/Private/ConvertTo-SWPSLiteral.ps1')
+        . (Join-Path $PSScriptRoot '../Silentwrap/Private/ConvertTo-SWRenamedUninstall.ps1')
+    }
+
+    BeforeEach {
+        $work = Join-Path ([System.IO.Path]::GetTempPath()) ('silentwrap-work-' + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $work | Out-Null
+        $scriptPath = Join-Path $work 'Invoke-AppDeployToolkit.ps1'
+    }
+
+    AfterEach {
+        Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+    }
+
+    It 'renames the uninstall in the work copy and returns the hash of the script' {
+        $text = "function Uninstall-ADTDeployment {`r`n    Uninstall-ADTApplication -Name 'Contoso Editor' -NameMatch Exact -ApplicationType EXE`r`n}`r`n"
+        [System.IO.File]::WriteAllText($scriptPath, $text)
+
+        $correction = Invoke-SWUninstallNameCorrection -WorkPath $work -From 'Contoso Editor' -DisplayName "Contoso Editor (64-bit) 'x'"
+
+        $correction.Error | Should -BeNullOrEmpty
+        $correction.From | Should -Be 'Contoso Editor'
+        $correction.To | Should -Be "Contoso Editor (64-bit) 'x'"
+        $correction.ScriptSha256 | Should -Be (Get-FileHash -LiteralPath $scriptPath -Algorithm SHA256).Hash
+        [System.IO.File]::ReadAllText($scriptPath) | Should -Match ([regex]::Escape("-Name 'Contoso Editor (64-bit) ''x''' -NameMatch Exact"))
+    }
+
+    It 'returns the problem instead of throwing' {
+        [System.IO.File]::WriteAllText($scriptPath, "Write-Output 'no deployment functions'`r`n")
+
+        $correction = Invoke-SWUninstallNameCorrection -WorkPath $work -From 'A' -DisplayName 'B'
+
+        $correction.Error | Should -Match 'Uninstall-ADTDeployment'
+        $correction.ScriptSha256 | Should -BeNullOrEmpty
+    }
+}

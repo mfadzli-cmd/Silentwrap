@@ -190,6 +190,9 @@ function Wait-SWTestResult {
     .PARAMETER PollSeconds
     How often to look.
 
+    .PARAMETER Activity
+    The title of the progress bar.
+
     .OUTPUTS
     Finished, TimedOut or Stopped.
     #>
@@ -206,42 +209,54 @@ function Wait-SWTestResult {
         [scriptblock]$IsRunning,
 
         [ValidateRange(0, 60)]
-        [double]$PollSeconds = 2
+        [double]$PollSeconds = 2,
+
+        [string]$Activity = 'Testing the package'
     )
 
     $resultPath = Join-Path -Path $ResultsPath -ChildPath 'result.json'
     $progressPath = Join-Path -Path $ResultsPath -ChildPath 'progress.json'
-    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    $startedAt = Get-Date
+    $deadline = $startedAt.AddSeconds($TimeoutSeconds)
     $lastStep = $null
+    $status = 'Starting the test host.'
 
-    while ($true) {
-        if (Test-Path -LiteralPath $resultPath -PathType Leaf) {
-            return 'Finished'
-        }
-        if (Test-Path -LiteralPath $progressPath -PathType Leaf) {
-            try {
-                $progress = Get-Content -LiteralPath $progressPath -Raw | ConvertFrom-Json
-                if ($progress.Step -ne $lastStep) {
-                    $lastStep = $progress.Step
-                    Write-Verbose "Test step: $($progress.Step). $($progress.Message)"
-                }
-            }
-            catch {
-                Write-Verbose 'progress.json is being written; trying again.'
-            }
-        }
-        if ((Get-Date) -ge $deadline) {
-            return 'TimedOut'
-        }
-        if (-not (& $IsRunning)) {
-            # The host stopped; give the file system a moment, then look once more.
-            Start-Sleep -Seconds 1
+    try {
+        while ($true) {
             if (Test-Path -LiteralPath $resultPath -PathType Leaf) {
                 return 'Finished'
             }
-            return 'Stopped'
+            if (Test-Path -LiteralPath $progressPath -PathType Leaf) {
+                try {
+                    $progress = Get-Content -LiteralPath $progressPath -Raw | ConvertFrom-Json
+                    if ($progress.Step -ne $lastStep) {
+                        $lastStep = $progress.Step
+                        $status = '{0}: {1}' -f $progress.Step, $progress.Message
+                        Write-Verbose "Test step: $($progress.Step). $($progress.Message)"
+                    }
+                }
+                catch {
+                    Write-Verbose 'progress.json is being written; trying again.'
+                }
+            }
+            $elapsed = (Get-Date) - $startedAt
+            Write-Progress -Activity $Activity -Status $status -CurrentOperation ('{0:00}:{1:00} elapsed' -f [math]::Floor($elapsed.TotalMinutes), $elapsed.Seconds)
+            if ((Get-Date) -ge $deadline) {
+                return 'TimedOut'
+            }
+            if (-not (& $IsRunning)) {
+                # The host stopped; give the file system a moment, then look once more.
+                Start-Sleep -Seconds 1
+                if (Test-Path -LiteralPath $resultPath -PathType Leaf) {
+                    return 'Finished'
+                }
+                return 'Stopped'
+            }
+            Start-Sleep -Milliseconds ([int]($PollSeconds * 1000))
         }
-        Start-Sleep -Milliseconds ([int]($PollSeconds * 1000))
+    }
+    finally {
+        Write-Progress -Activity $Activity -Completed
     }
 }
 
@@ -267,6 +282,11 @@ function Invoke-SWTestRun {
 
     .PARAMETER ExpectedDisplayName
     The name the app is expected to register under.
+
+    .PARAMETER CorrectUninstallName
+    When the app registers under another name than ExpectedDisplayName, the
+    harness corrects the uninstall name in its copy of the package before it
+    uninstalls, and reports the change in UninstallNameCorrection.
 
     .PARAMETER TestHost
     Sandbox or Local.
@@ -297,6 +317,8 @@ function Invoke-SWTestRun {
 
         [string]$ExpectedDisplayName,
 
+        [switch]$CorrectUninstallName,
+
         [Parameter(Mandatory)]
         [ValidateSet('Sandbox', 'Local')]
         [string]$TestHost,
@@ -321,6 +343,10 @@ function Invoke-SWTestRun {
     $resultsPath = Join-Path -Path $runPath -ChildPath 'results'
     New-Item -ItemType Directory -Path $harnessPath, $resultsPath -Force | Out-Null
     Copy-Item -LiteralPath (Join-Path -Path $script:SWModuleRoot -ChildPath 'Harness/Invoke-SWHarness.ps1') -Destination $harnessPath
+    # The harness uses the module's own rename code to correct the uninstall name.
+    foreach ($helper in @('ConvertTo-SWPSLiteral.ps1', 'ConvertTo-SWRenamedUninstall.ps1')) {
+        Copy-Item -LiteralPath (Join-Path -Path $script:SWModuleRoot -ChildPath ('Private/' + $helper)) -Destination $harnessPath
+    }
 
     $packagePath = Join-Path -Path $Root -ChildPath 'Package'
     $stepSeconds = $TimeoutMinutes * 60
@@ -330,6 +356,7 @@ function Invoke-SWTestRun {
         WorkPath                = Join-Path -Path $runPath -ChildPath 'work'
         DetectionRule           = $DetectionRule
         ExpectedDisplayName     = $ExpectedDisplayName
+        CorrectUninstallName    = [bool]$CorrectUninstallName
         InstallTimeoutSeconds   = $stepSeconds
         UninstallTimeoutSeconds = $stepSeconds
     }
@@ -344,6 +371,10 @@ function Invoke-SWTestRun {
     # Install and uninstall each get the step limit; Sandbox start-up gets five minutes more.
     $waitSeconds = (2 * $stepSeconds) + 300
     Write-Verbose "Running the $Mode test in $TestHost. Results: $resultsPath"
+    $activity = 'Silentwrap: testing in Windows Sandbox'
+    if ($TestHost -eq 'Local') {
+        $activity = 'Silentwrap: testing on this machine'
+    }
 
     if ($TestHost -eq 'Sandbox') {
         $wsbPath = Join-Path -Path $runPath -ChildPath 'silentwrap.wsb'
@@ -355,7 +386,7 @@ function Invoke-SWTestRun {
             # Windows Sandbox takes a moment to appear; count it as running until then.
             $startedAt = Get-Date
             $isRunning = { ((Get-Date) - $startedAt).TotalSeconds -lt 90 -or @(Get-SWSandboxProcess).Count -gt 0 }
-            $state = Wait-SWTestResult -ResultsPath $resultsPath -TimeoutSeconds $waitSeconds -IsRunning $isRunning -PollSeconds $PollSeconds
+            $state = Wait-SWTestResult -ResultsPath $resultsPath -TimeoutSeconds $waitSeconds -IsRunning $isRunning -PollSeconds $PollSeconds -Activity $activity
         }
         finally {
             Stop-SWSandboxProcess
@@ -366,7 +397,7 @@ function Invoke-SWTestRun {
         $arguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"{0}"' -f (Join-Path $harnessPath 'Invoke-SWHarness.ps1')), '-ConfigPath', ('"{0}"' -f $configPath), '-Mode', $Mode)
         $process = Start-Process -FilePath $powershell -ArgumentList $arguments -PassThru -WindowStyle Hidden
         $isRunning = { -not $process.HasExited }
-        $state = Wait-SWTestResult -ResultsPath $resultsPath -TimeoutSeconds $waitSeconds -IsRunning $isRunning -PollSeconds $PollSeconds
+        $state = Wait-SWTestResult -ResultsPath $resultsPath -TimeoutSeconds $waitSeconds -IsRunning $isRunning -PollSeconds $PollSeconds -Activity $activity
         if (-not $process.HasExited) {
             & taskkill.exe /PID $process.Id /T /F | Out-Null
         }

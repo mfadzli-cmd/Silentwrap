@@ -22,6 +22,7 @@ Describe 'Get-SWInstallerInfo' {
             @{ Kind = 'InnoSetup'; Type = 'InnoSetup'; Confidence = 'High'; Install = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-'; Marker = 'Inno Setup data header' }
             @{ Kind = 'InnoSetupLoader'; Type = 'InnoSetup'; Confidence = 'High'; Install = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-'; Marker = 'Inno Setup loader table' }
             @{ Kind = 'WixBurn'; Type = 'WixBurn'; Confidence = 'High'; Install = '/quiet /norestart'; Marker = '.wixburn PE section' }
+            @{ Kind = 'SevenZip'; Type = 'SevenZip'; Confidence = 'High'; Install = '/S'; Marker = '7-Zip installer file name' }
             @{ Kind = 'InstallShield'; Type = 'InstallShield'; Confidence = 'Medium'; Install = '/s /v"/qn REBOOT=ReallySuppress"'; Marker = 'InstallShield in version info' }
         ) {
             $file = New-SWTestInstaller -Kind $Kind -Directory $fixtures

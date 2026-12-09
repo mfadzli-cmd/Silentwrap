@@ -88,7 +88,7 @@ Describe 'Test-SWPackage' {
             $result.Retested | Should -BeFalse
             $result.PSObject.TypeNames | Should -Contain 'Silentwrap.TestResult'
             Should -Invoke -ModuleName Silentwrap Invoke-SWTestRun -Times 1 -Exactly -ParameterFilter {
-                $Mode -eq 'Test' -and $TestHost -eq 'Sandbox' -and $DetectionRule.Type -eq 'MsiProductCode' -and $DetectionRule.ProductCode -eq '{11111111-2222-3333-4444-555555555555}'
+                $Mode -eq 'Test' -and $TestHost -eq 'Sandbox' -and $DetectionRule.Type -eq 'MsiProductCode' -and $DetectionRule.ProductCode -eq '{11111111-2222-3333-4444-555555555555}' -and -not $CorrectUninstallName
             }
             $metadata = Get-Content -LiteralPath (Join-Path $package.Path 'silentwrap.json') -Raw | ConvertFrom-Json
             $metadata.DetectionRule.ProductCode | Should -Be '{11111111-2222-3333-4444-555555555555}'
@@ -124,7 +124,53 @@ Describe 'Test-SWPackage' {
             ($metadata.Warnings -join "`n") | Should -Not -Match 'not confirmed until the Sandbox test'
             $metadata.App.Registered.DisplayName | Should -Be 'Contoso Editor'
             $metadata.App.Registered.DisplayVersion | Should -Be '1.0'
-            Should -Invoke -ModuleName Silentwrap Invoke-SWTestRun -Times 1 -Exactly -ParameterFilter { $null -eq $DetectionRule -and $ExpectedDisplayName -eq 'Contoso Editor' }
+            Should -Invoke -ModuleName Silentwrap Invoke-SWTestRun -Times 1 -Exactly -ParameterFilter { $null -eq $DetectionRule -and $ExpectedDisplayName -eq 'Contoso Editor' -and $CorrectUninstallName }
+        }
+
+        It 'accepts a correction made during the test, without testing again' {
+            Mock -ModuleName Silentwrap Invoke-SWTestRun {
+                $hash = Get-SWTestRenamedScriptHash -ScriptPath (Join-Path $Root 'Package/Invoke-AppDeployToolkit.ps1') -DisplayName 'Contoso Editor (64-bit)'
+                New-SWTestRunResult -ObservedName 'Contoso Editor (64-bit)' -UninstallNameCorrection ([pscustomobject]@{ From = 'Contoso Editor'; To = 'Contoso Editor (64-bit)'; ScriptSha256 = $hash; Error = $null })
+            }
+            $package = New-TestPackage -Kind Nsis -Set @{ ProductName = 'Contoso Editor'; ProductVersion = '1.0' }
+
+            $result = $package | Test-SWPackage
+
+            $result.Passed | Should -BeTrue
+            $result.Retested | Should -BeFalse
+            $result.CorrectedDuringTest | Should -BeTrue
+            $result.RetestReason | Should -Match "as 'Contoso Editor \(64-bit\)', not 'Contoso Editor'"
+            @($result.Runs).Count | Should -Be 1
+            Should -Invoke -ModuleName Silentwrap Invoke-SWTestRun -Times 1 -Exactly
+
+            $scriptText = [System.IO.File]::ReadAllText($package.ScriptPath)
+            (Get-SWTestCommandCall -ScriptText $scriptText -FunctionName 'Uninstall-ADTDeployment').Text |
+                Should -Contain "Uninstall-ADTApplication -Name 'Contoso Editor (64-bit)' -NameMatch Exact -ApplicationType EXE -ArgumentList '/S' -WaitForChildProcesses"
+            $metadata = Get-Content -LiteralPath (Join-Path $package.Path 'silentwrap.json') -Raw | ConvertFrom-Json
+            $metadata.App.UninstallDisplayName | Should -Be 'Contoso Editor (64-bit)'
+            $metadata.Tests[0].CorrectedDuringTest | Should -BeTrue
+            $metadata.Tests[0].Retested | Should -BeFalse
+        }
+
+        It 'tests again when the package script differs from the one the test corrected (<Case>)' -ForEach @(
+            @{ Case = 'different hash'; Hash = 'NOT-THE-SAME'; ErrorText = $null }
+            @{ Case = 'correction failed'; Hash = $null; ErrorText = 'The rename helper was not copied next to the harness.' }
+        ) {
+            $correction = [pscustomobject]@{ From = 'Contoso Editor'; To = 'Contoso Editor (64-bit)'; ScriptSha256 = $Hash; Error = $ErrorText }
+            Mock -ModuleName Silentwrap Invoke-SWTestRun -ParameterFilter { $null -eq $DetectionRule } {
+                New-SWTestRunResult -ObservedName 'Contoso Editor (64-bit)' -UninstallNameCorrection $correction
+            }
+            Mock -ModuleName Silentwrap Invoke-SWTestRun -ParameterFilter { $null -ne $DetectionRule } {
+                New-SWTestRunResult -ObservedName 'Contoso Editor (64-bit)'
+            }
+            $package = New-TestPackage -Kind Nsis -Set @{ ProductName = 'Contoso Editor'; ProductVersion = '1.0' }
+
+            $result = $package | Test-SWPackage
+
+            $result.Passed | Should -BeTrue
+            $result.Retested | Should -BeTrue
+            $result.CorrectedDuringTest | Should -BeFalse
+            @($result.Runs).Count | Should -Be 2
         }
 
         It 'corrects the uninstall name and tests again when the app registers under another name' {
@@ -180,7 +226,7 @@ Describe 'Test-SWPackage' {
             $result.Passed | Should -BeFalse
             $result.Retested | Should -BeFalse
             ($result.Failures -join "`n") | Should -Match "as 'Contoso Editor \(64-bit\)'"
-            Should -Invoke -ModuleName Silentwrap Invoke-SWTestRun -Times 1 -Exactly
+            Should -Invoke -ModuleName Silentwrap Invoke-SWTestRun -Times 1 -Exactly -ParameterFilter { -not $CorrectUninstallName }
         }
     }
 }

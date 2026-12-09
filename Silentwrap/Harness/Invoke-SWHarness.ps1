@@ -15,7 +15,9 @@ Mode Test:
      detection rule. When no rule is given (EXE installers), one is made
      from that entry.
   5. Checks the detection rule finds the app.
-  6. Runs the uninstall the same way and checks the rule no longer finds it.
+  6. When CorrectUninstallName is set and the app registered under another
+     name than expected, changes the uninstall name in the work copy.
+  7. Runs the uninstall the same way and checks the rule no longer finds it.
 
 Mode Uninstall runs only the uninstall and the final check. Test-SWPackage
 uses it to clean up a disposable machine before a second test.
@@ -38,6 +40,16 @@ param(
     [ValidateSet('Test', 'Uninstall')]
     [string]$Mode = 'Test'
 )
+
+# Test-SWPackage copies the module's script-rename helpers next to the harness,
+# so the uninstall name can be corrected in the same run. They are optional: the
+# unit tests dot-source the harness from the module folder, where they are not.
+foreach ($helper in @('ConvertTo-SWPSLiteral.ps1', 'ConvertTo-SWRenamedUninstall.ps1')) {
+    $helperPath = Join-Path $PSScriptRoot $helper
+    if ($PSScriptRoot -and (Test-Path -LiteralPath $helperPath -PathType Leaf)) {
+        . $helperPath
+    }
+}
 
 function Get-SWHarnessValue {
     # Reads a property that may not exist, without failing.
@@ -254,6 +266,34 @@ function Invoke-SWDeployment {
     }
 }
 
+function Invoke-SWUninstallNameCorrection {
+    <#
+    Changes the uninstall name in the work copy of Invoke-AppDeployToolkit.ps1,
+    so the uninstall in this run uses the name the app really registered under.
+    Returns what changed and the SHA256 of the corrected script; the host makes
+    the same change to the package and compares the hash, so the package it
+    builds is the one that ran. Never throws: a problem is returned as Error,
+    and the host then corrects the package and runs the whole test again.
+    #>
+    param([Parameter(Mandatory)][string]$WorkPath, [string]$From, [Parameter(Mandatory)][string]$DisplayName)
+
+    $correction = [ordered]@{ From = $From; To = $DisplayName; ScriptSha256 = $null; Error = $null }
+    try {
+        if (-not (Get-Command -Name 'ConvertTo-SWRenamedUninstall' -ErrorAction SilentlyContinue)) {
+            throw 'The rename helper was not copied next to the harness.'
+        }
+        $scriptPath = Join-Path $WorkPath 'Invoke-AppDeployToolkit.ps1'
+        $text = ConvertTo-SWRenamedUninstall -ScriptText ([System.IO.File]::ReadAllText($scriptPath)) -DisplayName $DisplayName
+        # Same encoding as Test-SWPackage, so the hashes match.
+        [System.IO.File]::WriteAllText($scriptPath, $text, (New-Object System.Text.UTF8Encoding $true))
+        $correction.ScriptSha256 = (Get-FileHash -LiteralPath $scriptPath -Algorithm SHA256).Hash
+    }
+    catch {
+        $correction.Error = $_.Exception.Message
+    }
+    return $correction
+}
+
 function Write-SWHarnessJson {
     # Writes JSON to a temporary file and renames it, so readers never see half a file.
     param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)]$InputObject)
@@ -272,27 +312,28 @@ function Invoke-SWHarness {
     $harnessStarted = Get-Date
 
     $result = [ordered]@{
-        SchemaVersion          = 1
-        Mode                   = $Mode
-        ComputerName           = $env:COMPUTERNAME
-        OSVersion              = [System.Environment]::OSVersion.VersionString
-        PowerShellVersion      = $PSVersionTable.PSVersion.ToString()
-        IsElevated             = $false
-        StartedAt              = $harnessStarted.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
-        FinishedAt             = $null
-        Install                = $null
-        Uninstall              = $null
-        DetectionRule          = Get-SWHarnessValue $config 'DetectionRule'
-        DetectionRuleSource    = 'Given'
-        DetectedBeforeInstall  = $null
-        DetectedAfterInstall   = $null
-        DetectedAfterUninstall = $null
-        ObservedApp            = $null
-        AddedEntries           = @()
-        Leftovers              = @()
-        Logs                   = @()
-        Passed                 = $false
-        Failures               = @()
+        SchemaVersion           = 1
+        Mode                    = $Mode
+        ComputerName            = $env:COMPUTERNAME
+        OSVersion               = [System.Environment]::OSVersion.VersionString
+        PowerShellVersion       = $PSVersionTable.PSVersion.ToString()
+        IsElevated              = $false
+        StartedAt               = $harnessStarted.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+        FinishedAt              = $null
+        Install                 = $null
+        Uninstall               = $null
+        DetectionRule           = Get-SWHarnessValue $config 'DetectionRule'
+        DetectionRuleSource     = 'Given'
+        DetectedBeforeInstall   = $null
+        DetectedAfterInstall    = $null
+        DetectedAfterUninstall  = $null
+        ObservedApp             = $null
+        UninstallNameCorrection = $null
+        AddedEntries            = @()
+        Leftovers               = @()
+        Logs                    = @()
+        Passed                  = $false
+        Failures                = @()
     }
     $failures = New-Object System.Collections.Generic.List[string]
 
@@ -335,6 +376,14 @@ function Invoke-SWHarness {
             $observed = Select-SWObservedApp -Added $added -ExpectedName ([string]$config.ExpectedDisplayName)
             if ($observed.Entry) {
                 $result.ObservedApp = $observed.Entry
+                # The app registered under another name than the script uninstalls. Correct
+                # the work copy now, so this run proves the corrected uninstall.
+                $expectedName = [string]$config.ExpectedDisplayName
+                $observedName = [string]$observed.Entry.DisplayName
+                if ((Get-SWHarnessValue $config 'CorrectUninstallName') -eq $true -and $expectedName -and $observedName -and $observedName -ne $expectedName) {
+                    Write-SWProgress 'Correct' ("The app registered as '{0}', not '{1}'. Correcting the uninstall step." -f $observedName, $expectedName)
+                    $result.UninstallNameCorrection = Invoke-SWUninstallNameCorrection -WorkPath $workPath -From $expectedName -DisplayName $observedName
+                }
             }
             if ($result.Install.Outcome -notin @('Success', 'SuccessRebootRequired')) {
                 $failures.Add(('Install ended with exit code {0} ({1}).' -f $result.Install.ExitCode, $result.Install.Outcome))

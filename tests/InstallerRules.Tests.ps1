@@ -27,7 +27,7 @@ Describe 'InstallerRules.psd1' {
     }
 
     It 'covers the installer types planned for v0.1' {
-        $rules.InstallerTypes.Id | Should -Be @('Msi', 'WixBurn', 'Nsis', 'InnoSetup', 'InstallShield')
+        $rules.InstallerTypes.Id | Should -Be @('Msi', 'WixBurn', 'Nsis', 'InnoSetup', 'SevenZip', 'InstallShield')
     }
 
     Context 'Installer type <Id>' -ForEach $ruleCases {

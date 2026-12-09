@@ -1,0 +1,55 @@
+name: Bug report
+description: Something in Silentwrap didn't work as described.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. For a security problem, please follow SECURITY.md instead of opening an issue.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you ran, what you expected, and what happened instead.
+      placeholder: |
+        Invoke-Silentwrap -Path .\setup.exe -OutputPath C:\Packages
+        Expected the test to pass; it timed out after 30 minutes.
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Console output and errors
+      description: Run again with -Verbose if you can, and paste the output. It is formatted as code automatically.
+      render: text
+  - type: input
+    id: installer
+    attributes:
+      label: Installer
+      description: The app, version and a public download link, if there is one.
+      placeholder: Notepad++ 8.9.9.1, https://github.com/notepad-plus-plus/notepad-plus-plus/releases
+  - type: dropdown
+    id: test-host
+    attributes:
+      label: Test host
+      options:
+        - Windows Sandbox
+        - Local (disposable machine)
+        - Didn't get that far
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: Silentwrap version or commit, Windows version and build, PowerShell version ($PSVersionTable.PSVersion).
+      placeholder: Silentwrap 0.1.0, Windows 11 24H2 (26100), PowerShell 5.1
+    validations:
+      required: true
+  - type: textarea
+    id: files
+    attributes:
+      label: Report and logs
+      description: |
+        Drag in report.md and silentwrap.json from the package folder, and the logs from Tests\<run id>\results\ if the test ran.
+        Remove anything you don't want to be public first.

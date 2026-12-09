@@ -47,6 +47,31 @@ Describe 'Invoke-Silentwrap' {
         $result.IntuneApp.publisher | Should -Be 'Contoso Software'
     }
 
+    It 'writes one status line per step to the information stream, not the pipeline' {
+        Mock -ModuleName Silentwrap Invoke-SWTestRun { New-SWTestRunResult -ObservedName 'Contoso Editor' }
+        $file = New-SWTestInstaller -Kind Nsis -Directory $installers
+
+        $result = @(Invoke-Silentwrap -Path $file.FullName -OutputPath $output -AppName 'Contoso Editor' -AppVersion '3.2.1' -InformationVariable lines 6>$null)
+
+        $result.Count | Should -Be 1
+        $text = @($lines | ForEach-Object { [string]$_.MessageData }) -join "`n"
+        foreach ($step in '[1/5] Identify', '[2/5] Package', '[3/5] Test', '[4/5] Build', '[5/5] Report') {
+            $text | Should -Match ([regex]::Escape($step))
+        }
+        $text | Should -Match 'Nsis installer, High confidence'
+        $text | Should -Match 'PASSED  Contoso Editor'
+    }
+
+    It 'writes no status lines with -Quiet' {
+        Mock -ModuleName Silentwrap Invoke-SWTestRun { New-SWTestRunResult -ObservedName 'Contoso Editor' }
+        $file = New-SWTestInstaller -Kind Nsis -Directory $installers
+
+        $result = Invoke-Silentwrap -Path $file.FullName -OutputPath $output -AppName 'Contoso Editor' -AppVersion '3.2.1' -Quiet -InformationVariable lines
+
+        $result.Passed | Should -BeTrue
+        @($lines).Count | Should -Be 0
+    }
+
     It 'stops before packaging an installer it does not recognise' {
         Mock -ModuleName Silentwrap New-SWPackage { throw 'should not run' }
         $file = New-SWTestInstaller -Kind PlainExe -Directory $installers

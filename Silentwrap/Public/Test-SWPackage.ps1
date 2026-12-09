@@ -20,9 +20,11 @@ function Test-SWPackage {
     6. checks that the detection rule no longer finds it
 
     For an .exe, if the app registered under a different name than the one
-    the uninstall step looks for, Silentwrap corrects the name in the script
-    and runs the whole test again, so the result always belongs to the
-    final script.
+    the uninstall step looks for, the test corrects the name in its copy of
+    the script before it uninstalls. Silentwrap then makes the same change to
+    the package and checks that the result is byte for byte the script that
+    ran. If it is not (or the correction failed), it runs the whole test
+    again, so the result always belongs to the final script.
 
     Results, logs and the .wsb file are kept in <package>\Tests\<run id>\.
     The outcome and the proven detection rule are saved in silentwrap.json.
@@ -53,8 +55,8 @@ function Test-SWPackage {
     Memory for the Sandbox. The default is 4096.
 
     .PARAMETER NoRetest
-    Does not correct the uninstall name and test again. The result then
-    says which name the app registered under.
+    Does not correct the uninstall name. The result then says which name the
+    app registered under.
 
     .EXAMPLE
     New-SWPackage -Path .\setup.exe -OutputPath C:\Packages | Test-SWPackage
@@ -149,10 +151,11 @@ function Test-SWPackage {
         $runs = New-Object -TypeName System.Collections.Generic.List[object]
         $extraFailures = New-Object -TypeName System.Collections.Generic.List[string]
 
-        $first = Invoke-SWTestRun @runParameters -Mode Test -DetectionRule $rule -ExpectedDisplayName $expectedName
+        $first = Invoke-SWTestRun @runParameters -Mode Test -DetectionRule $rule -ExpectedDisplayName $expectedName -CorrectUninstallName:(-not $isMsi -and -not $NoRetest)
         $runs.Add($first)
         $final = $first
         $retested = $false
+        $correctedDuringTest = $false
         $retestReason = $null
 
         $observedName = [string](Get-SWPropertyValue $first 'ObservedApp.DisplayName')
@@ -162,17 +165,36 @@ function Test-SWPackage {
                 $extraFailures.Add($retestReason + ' Run the test without -NoRetest to correct the uninstall step and test again.')
             }
             else {
-                Write-Verbose "$retestReason Correcting the uninstall step and testing again."
+                Write-Verbose "$retestReason Correcting the uninstall step."
                 $scriptPath = Join-Path -Path $root -ChildPath 'Package/Invoke-AppDeployToolkit.ps1'
                 $scriptText = ConvertTo-SWRenamedUninstall -ScriptText ([System.IO.File]::ReadAllText($scriptPath)) -DisplayName $observedName
                 [System.IO.File]::WriteAllText($scriptPath, $scriptText, (New-Object -TypeName System.Text.UTF8Encoding -ArgumentList $true))
 
                 $blocks = Get-SWDeploymentBlock -InstallerType $installerType -FileName (Get-SWPropertyValue $metadata 'Installer.FileName') `
                     -InstallArguments (Get-SWPropertyValue $metadata 'Installer.InstallArguments') -UninstallArguments (Get-SWPropertyValue $metadata 'Installer.UninstallArguments') `
-                    -UninstallDisplayName $observedName
+                    -UninstallDisplayName $observedName -CustomSwitches:((Get-SWPropertyValue $metadata 'Installer.SwitchesSource') -eq 'User')
                 $metadata.App.UninstallDisplayName = $observedName
                 $metadata.Deployment.Uninstall = $blocks.Uninstall
 
+                # The harness normally corrected its copy of the script before it uninstalled,
+                # so the first run already proved the corrected uninstall. That only counts
+                # when the package, corrected here the same way, is the script that ran.
+                $correction = Get-SWPropertyValue $first 'UninstallNameCorrection'
+                if ($correction -and -not (Get-SWPropertyValue $correction 'Error') -and [string](Get-SWPropertyValue $correction 'To') -eq $observedName) {
+                    $correctedHash = (Get-FileHash -LiteralPath $scriptPath -Algorithm SHA256).Hash
+                    if ($correctedHash -eq [string](Get-SWPropertyValue $correction 'ScriptSha256')) {
+                        $correctedDuringTest = $true
+                    }
+                    else {
+                        Write-Verbose 'The corrected package script differs from the one the test ran, so the whole test runs again.'
+                    }
+                }
+                elseif ($correction) {
+                    Write-Verbose ('The harness could not correct the uninstall step ({0}), so the whole test runs again.' -f (Get-SWPropertyValue $correction 'Error'))
+                }
+            }
+            if (-not $NoRetest -and -not $correctedDuringTest) {
+                Write-Verbose 'Testing the corrected package again.'
                 $observedRule = Get-SWPropertyValue $first 'DetectionRule'
                 if ($TestHost -eq 'Local' -and (Get-SWPropertyValue $first 'DetectedAfterUninstall') -ne $false) {
                     # The first uninstall looked for the wrong name, so the app is still on this
@@ -192,17 +214,18 @@ function Test-SWPackage {
 
         # Save the outcome next to the package.
         $testRecord = [ordered]@{
-            FinishedAt    = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
-            TestHost      = $TestHost
-            Passed        = $passed
-            Retested      = $retested
-            RetestReason  = $retestReason
-            DetectionRule = Get-SWPropertyValue $final 'DetectionRule'
-            ObservedApp   = Get-SWPropertyValue $final 'ObservedApp'
-            Failures      = $failures
-            Runs          = @($runs | ForEach-Object { [ordered]@{ Mode = $_.Mode; Passed = $_.Passed; RunPath = $_.RunPath } })
+            FinishedAt          = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+            TestHost            = $TestHost
+            Passed              = $passed
+            Retested            = $retested
+            CorrectedDuringTest = $correctedDuringTest
+            RetestReason        = $retestReason
+            DetectionRule       = Get-SWPropertyValue $final 'DetectionRule'
+            ObservedApp         = Get-SWPropertyValue $final 'ObservedApp'
+            Failures            = $failures
+            Runs                = @($runs | ForEach-Object { [ordered]@{ Mode = $_.Mode; Passed = $_.Passed; RunPath = $_.RunPath } })
             # New-SWIntuneWin compares this, so only the package that was tested gets built.
-            PackageHash   = Get-SWFolderHash -Path (Join-Path -Path $root -ChildPath 'Package')
+            PackageHash         = Get-SWFolderHash -Path (Join-Path -Path $root -ChildPath 'Package')
         }
         $history = @(Get-SWPropertyValue $metadata 'Tests') + @($testRecord) | Where-Object { $null -ne $_ }
         $metadata | Add-Member -NotePropertyName 'Tests' -NotePropertyValue @($history) -Force
@@ -247,6 +270,7 @@ function Test-SWPackage {
                 ObservedApp            = Get-SWPropertyValue $final 'ObservedApp'
                 Leftovers              = @(Get-SWPropertyValue $final 'Leftovers')
                 Retested               = $retested
+                CorrectedDuringTest    = $correctedDuringTest
                 RetestReason           = $retestReason
                 Failures               = $failures
                 RunPath                = Get-SWPropertyValue $final 'RunPath'

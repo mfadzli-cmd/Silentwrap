@@ -40,6 +40,10 @@ function Get-SWDeploymentBlock {
 
     .PARAMETER AdditionalMsiArgument
     Extra MSI properties, for example ALLUSERS=1.
+
+    .PARAMETER CustomSwitches
+    The switches were given by the user, not taken from the rules file. Only
+    the comment in the script changes.
     #>
     [CmdletBinding()]
     [OutputType([hashtable])]
@@ -66,7 +70,9 @@ function Get-SWDeploymentBlock {
         [AllowEmptyString()]
         [string]$UninstallDisplayName,
 
-        [string[]]$AdditionalMsiArgument = @()
+        [string[]]$AdditionalMsiArgument = @(),
+
+        [switch]$CustomSwitches
     )
 
     $file = ConvertTo-SWPSLiteral -Value $FileName
@@ -124,10 +130,14 @@ function Get-SWDeploymentBlock {
         $uninstallCommand += ' -WaitForChildProcesses'
     }
     $typeName = ConvertTo-SWCommentText -Value $InstallerType
+    $installNote = '## Silentwrap: install with the documented silent switches for {0}.' -f $typeName
+    if ($CustomSwitches) {
+        $installNote = '## Silentwrap: install with the silent switches given to New-SWPackage (-InstallArguments), proven by Test-SWPackage.'
+    }
 
     return @{
         Install   = @(
-            ('## Silentwrap: install with the documented silent switches for {0}.' -f $typeName)
+            $installNote
             $installCommand
         )
         Uninstall = @(

@@ -41,14 +41,13 @@
             EndToEnd     = $false # GitHub's Windows runners already have 7-Zip installed.
         }
         @{
-            # 7-Zip uses its own installer format, which Silentwrap does not know yet.
-            # It must be reported as Unknown rather than guessed.
+            # 7-Zip's own installer format, recognised by its version info.
             Name         = '7-Zip 26.06 installer'
             Url          = 'https://github.com/ip7z/7zip/releases/download/26.06/7z2606-x64.exe'
             Sha256       = '9B697F65ECC2D9B0152F5EE96D72DDE522A7827690349D9307935DACF40F42EC'
-            ExpectedType = 'Unknown'
-            Markers      = @()
-            EndToEnd     = $false
+            ExpectedType = 'SevenZip'
+            Markers      = @('7-Zip installer file name', '7-Zip installer description')
+            EndToEnd     = $false # GitHub's Windows runners already have 7-Zip installed.
         }
         @{
             Name         = 'WiX 7.0.1 Additional Tools bundle'

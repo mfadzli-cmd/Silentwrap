@@ -187,9 +187,49 @@ Describe 'New-SWPackage' {
         It 'refuses an Unknown installer and creates nothing' {
             $file = New-SWTestInstaller -Kind PlainExe -Directory $installers
 
-            { New-SWPackage -Path $file.FullName -OutputPath $output -AppVersion '1.0' -ErrorAction Stop } | Should -Throw '*could not recognise*'
+            { New-SWPackage -Path $file.FullName -OutputPath $output -AppVersion '1.0' -ErrorAction Stop } | Should -Throw '*could not recognise*-InstallArguments*'
             @(Get-ChildItem -LiteralPath $output).Count | Should -Be 0
             Should -Invoke -ModuleName Silentwrap Invoke-SWAdtTemplate -Times 0 -Exactly
+        }
+
+        It 'packages an Unknown installer with switches the user gives' {
+            $file = New-SWTestInstaller -Kind PlainExe -Directory $installers
+
+            $package = New-SWPackage -Path $file.FullName -OutputPath $output -AppName 'Vendor Tool' -AppVersion '1.0' -InstallArguments '-silent -accepteula' -UninstallArguments '-silent'
+
+            $install = Get-SWTestCommandCall -ScriptText (Get-Script $package) -FunctionName 'Install-ADTDeployment'
+            $install.Text | Should -Contain "Start-ADTProcess -FilePath (Join-Path -Path `$adtSession.DirFiles -ChildPath 'plain.exe') -ArgumentList '-silent -accepteula'"
+            (Get-SWTestCommandCall -ScriptText (Get-Script $package) -FunctionName 'Uninstall-ADTDeployment').Text |
+                Should -Contain "Uninstall-ADTApplication -Name 'Vendor Tool' -NameMatch Exact -ApplicationType EXE -ArgumentList '-silent'"
+            (Get-Script $package) | Should -Match 'silent switches given to New-SWPackage'
+            $metadata = Get-Content -LiteralPath (Join-Path $package.Path 'silentwrap.json') -Raw | ConvertFrom-Json
+            $metadata.Installer.SwitchesSource | Should -Be 'User'
+            $metadata.Installer.InstallArguments | Should -Be '-silent -accepteula'
+            ($metadata.Warnings -join "`n") | Should -Match 'not detected'
+        }
+
+        It 'uses given switches over the detected ones' {
+            $info = Get-TestInfo -Kind InstallShield -Set @{ ProductName = 'Contoso Suite'; ProductVersion = '5.0' }
+
+            $package = New-SWPackage -InstallerInfo $info -OutputPath $output -InstallArguments '/s /f1"C:\setup.iss"'
+
+            (Get-SWTestCommandCall -ScriptText (Get-Script $package) -FunctionName 'Install-ADTDeployment').Text |
+                Should -Contain "Start-ADTProcess -FilePath (Join-Path -Path `$adtSession.DirFiles -ChildPath 'installshield-setup.exe') -ArgumentList '/s /f1`"C:\setup.iss`"'"
+            (Get-Content -LiteralPath (Join-Path $package.Path 'silentwrap.json') -Raw | ConvertFrom-Json).Installer.SwitchesSource | Should -Be 'User'
+        }
+
+        It 'refuses custom switches for an MSI' {
+            $file = New-SWTestInstaller -Kind Msi -Directory $installers
+
+            { New-SWPackage -Path $file.FullName -OutputPath $output -AppName 'App' -AppVersion '1.0' -InstallArguments '/qn' -ErrorAction Stop } | Should -Throw '*for .exe installers*'
+        }
+
+        It 'names the app after the file when the installer has no product name' {
+            $file = New-SWTestInstaller -Kind PlainExe -Directory $installers
+
+            $package = New-SWPackage -Path $file.FullName -OutputPath $output -AppVersion '1.0' -InstallArguments '/quiet'
+
+            $package.AppName | Should -Be 'plain'
         }
 
         It 'asks for -AppVersion when the installer has no version' {

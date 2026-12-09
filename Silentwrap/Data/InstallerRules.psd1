@@ -90,6 +90,27 @@
             )
         }
         @{
+            Id                 = 'SevenZip'
+            DisplayName        = '7-Zip installer'
+            FileKind           = 'Exe'
+            Markers            = @(
+                # Version info of 7-Zip's own installer (C/Util/7zipInstall/resource.rc).
+                @{ Name = '7-Zip installer file name'; Kind = 'Bytes'; Text = '7zipInstall.exe'; Encoding = 'Utf16'; Confidence = 'High' }
+                @{ Name = '7-Zip installer description'; Kind = 'Bytes'; Text = '7-Zip Installer'; Encoding = 'Utf16'; Confidence = 'Medium' }
+            )
+            InstallArguments   = '/S'
+            UninstallArguments = '/S'
+            # Uninstall.exe copies itself to a temp folder, starts that copy and exits.
+            UninstallWaitsForChildProcesses = $true
+            Documentation      = 'https://www.7-zip.org/faq.html'
+            Notes              = @(
+                'This is the installer of 7-Zip itself, not a 7-Zip self-extracting archive. The /S switch is case-sensitive.'
+                'Uninstall.exe also takes /S: the installer writes it to QuietUninstallString, and 7-Zip''s source (C/Util/7zipUninstall) handles it.'
+                'The uninstaller hands over to a copy of itself in a temp folder and exits at once, so PSADT waits for its child processes (-WaitForChildProcesses).'
+                'The app registers as "7-Zip <version> (x64)", so the Sandbox test corrects the uninstall name.'
+            )
+        }
+        @{
             Id                 = 'InstallShield'
             DisplayName        = 'InstallShield'
             FileKind           = 'Exe'

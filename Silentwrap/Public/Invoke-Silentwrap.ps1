@@ -15,11 +15,18 @@ function Invoke-Silentwrap {
        the test passed).
 
     It stops after step 1 when the installer is not recognised, because
-    Silentwrap does not guess switches. When the test fails, no .intunewin is
+    Silentwrap does not guess switches. If the vendor documents silent
+    switches, give them with -InstallArguments and -UninstallArguments and
+    the test proves them. When the test fails, no .intunewin is
     built, the report says why and the result's Passed is $false.
 
     The result has the paths of everything that was made and the Intune
     settings to enter in the Intune admin center.
+
+    While it runs, it writes one status line per step to the console and
+    shows a progress bar during the test. The status lines go to the
+    information stream, not the pipeline, so they never mix with the result.
+    Use -Quiet to turn them off.
 
     .PARAMETER Path
     The .msi or .exe installer.
@@ -36,6 +43,15 @@ function Invoke-Silentwrap {
     .PARAMETER AppVersion
     The application version. Needed when the installer has no version information.
 
+    .PARAMETER InstallArguments
+    For .exe installers: silent install switches to use instead of the
+    detected ones. Required for an installer Silentwrap does not recognise.
+    See New-SWPackage.
+
+    .PARAMETER UninstallArguments
+    For .exe installers: silent switches for the app's uninstaller, used
+    instead of the detected ones. See New-SWPackage.
+
     .PARAMETER TestHost
     Sandbox (default) or Local. See Test-SWPackage.
 
@@ -48,11 +64,21 @@ function Invoke-Silentwrap {
     .PARAMETER Force
     Replaces an existing package folder that Silentwrap created.
 
+    .PARAMETER Quiet
+    Writes no status lines, for scripts and scheduled runs. Errors, warnings
+    and the result object are unchanged.
+
     .EXAMPLE
     Invoke-Silentwrap -Path .\npp.8.9.9.1.Installer.x64.exe -OutputPath C:\Packages
 
     Packages Notepad++, proves it in Windows Sandbox, builds the .intunewin
     and writes the report.
+
+    .EXAMPLE
+    Invoke-Silentwrap -Path .\vendor-setup.exe -OutputPath C:\Packages -InstallArguments '-silent -accepteula' -UninstallArguments '-silent'
+
+    Packages an installer that Silentwrap does not recognise, with switches
+    from the vendor's documentation, and proves them in Windows Sandbox.
 
     .EXAMPLE
     $result = Invoke-Silentwrap -Path .\setup.exe -OutputPath C:\Packages
@@ -80,6 +106,12 @@ function Invoke-Silentwrap {
 
         [string]$AppVersion,
 
+        [ValidateNotNullOrEmpty()]
+        [string]$InstallArguments,
+
+        [AllowEmptyString()]
+        [string]$UninstallArguments,
+
         [ValidateSet('Sandbox', 'Local')]
         [string]$TestHost = 'Sandbox',
 
@@ -88,19 +120,55 @@ function Invoke-Silentwrap {
 
         [switch]$AllowNetwork,
 
-        [switch]$Force
+        [switch]$Force,
+
+        [switch]$Quiet
     )
+
+    # Status lines for the person watching; -Quiet turns them off.
+    $status = {
+        param([string]$Step, [string]$Message, $Color, [switch]$NoIndent)
+        if ($Quiet) {
+            return
+        }
+        $parameters = @{ Step = $Step; Message = $Message; NoIndent = $NoIndent }
+        if ($null -ne $Color) {
+            $parameters.Color = $Color
+        }
+        Write-SWStatus @parameters
+    }
+    $hostName = 'Windows Sandbox'
+    if ($TestHost -eq 'Local') {
+        $hostName = 'this machine (Local test host)'
+    }
 
     Write-Verbose 'Step 1 of 5: identifying the installer.'
     $info = Get-SWInstallerInfo -Path $Path -ErrorAction Stop
-    if ($info.InstallerType -eq 'Unknown') {
-        Write-Error -Message "Silentwrap could not recognise '$($info.FileName)', so it stopped: it does not guess silent switches. $(@($info.Warnings) -join ' ')" -Category InvalidData -TargetObject $Path
+    & $status -NoIndent -Message ('Silentwrap {0}: {1}' -f $MyInvocation.MyCommand.Module.Version, $info.FileName)
+    if ($info.InstallerType -eq 'Unknown' -and -not $InstallArguments) {
+        & $status '[1/5] Identify' 'Not recognised. Silentwrap stops here rather than guess silent switches.' Yellow
+        & $status '' 'If the vendor documents silent switches, run again with -InstallArguments (and -UninstallArguments).'
+        Write-Error -Message "Silentwrap could not recognise '$($info.FileName)', so it stopped: it does not guess silent switches. If the vendor documents them, give them with -InstallArguments and -UninstallArguments, and the test will prove them. $(@($info.Warnings) -join ' ')" -Category InvalidData -TargetObject $Path
         return
+    }
+
+    if ($info.InstallerType -eq 'Unknown') {
+        & $status '[1/5] Identify' 'Not recognised; using the switches you gave.'
+    }
+    else {
+        & $status '[1/5] Identify' ('{0} installer, {1} confidence.' -f $info.InstallerType, $info.Confidence)
+    }
+    $switches = $info.InstallArguments
+    if ($InstallArguments) {
+        $switches = $InstallArguments
+    }
+    if ($info.InstallerType -ne 'Msi' -and $switches) {
+        & $status '' ('Silent install switches: {0}' -f $switches)
     }
 
     Write-Verbose "Step 2 of 5: creating the PSADT package ($($info.InstallerType), $($info.Confidence) confidence)."
     $packageParameters = @{ InstallerInfo = $info; OutputPath = $OutputPath; Force = $Force; ErrorAction = 'Stop' }
-    foreach ($name in @('AppName', 'AppVendor', 'AppVersion')) {
+    foreach ($name in @('AppName', 'AppVendor', 'AppVersion', 'InstallArguments', 'UninstallArguments')) {
         if ($PSBoundParameters.ContainsKey($name)) {
             $packageParameters[$name] = $PSBoundParameters[$name]
         }
@@ -109,21 +177,35 @@ function Invoke-Silentwrap {
     if ($null -eq $package) {
         return
     }
+    & $status '[2/5] Package' ('{0} {1}: {2}' -f $package.AppName, $package.AppVersion, $package.Path)
 
     Write-Verbose "Step 3 of 5: testing the package ($TestHost)."
+    & $status '[3/5] Test' ('Installing and uninstalling in {0}. This usually takes a few minutes.' -f $hostName)
     $test = Test-SWPackage -PackageRoot $package.Path -TestHost $TestHost -TimeoutMinutes $TimeoutMinutes -AllowNetwork:$AllowNetwork -ErrorAction Stop
+    if ($test.Passed) {
+        & $status '' ('Passed: installed in {0} s, detected, uninstalled in {1} s, gone.' -f $test.InstallSeconds, $test.UninstallSeconds) Green
+    }
+    else {
+        & $status '' 'Failed.' Red
+    }
+    if ($test.CorrectedDuringTest -or $test.Retested) {
+        & $status '' ('Registered as ''{0}'', so the uninstall step was corrected.' -f (Get-SWPropertyValue $test 'ObservedApp.DisplayName'))
+    }
 
     $intuneWin = $null
     if ($test.Passed) {
         Write-Verbose 'Step 4 of 5: building the .intunewin file.'
         $intuneWin = New-SWIntuneWin -PackageRoot $package.Path -ErrorAction Stop
+        & $status '[4/5] Build' $intuneWin.IntuneWinPath
     }
     else {
+        & $status '[4/5] Build' 'Skipped, because the test failed.' Yellow
         Write-Warning ('The test failed, so no .intunewin file was built: {0}' -f (@($test.Failures) -join ' '))
     }
 
     Write-Verbose 'Step 5 of 5: writing the report.'
     $report = Export-SWReport -PackageRoot $package.Path -ErrorAction Stop -WarningAction SilentlyContinue
+    & $status '[5/5] Report' $report.ReportPath
 
     $intuneWinPath = $null
     if ($intuneWin) {
@@ -149,5 +231,13 @@ function Invoke-Silentwrap {
         $output.AppVersion = $package.AppVersion
     }
     $output.PSObject.TypeNames.Insert(0, 'Silentwrap.Result')
+
+    & $status -NoIndent -Message ''
+    if ($output.Passed) {
+        & $status -NoIndent -Color Green -Message ('PASSED  {0} {1} is ready for Intune. The settings to enter are in {2}.' -f $output.AppName, $output.AppVersion, (Split-Path -Path $report.IntuneJsonPath -Leaf))
+    }
+    else {
+        & $status -NoIndent -Color Red -Message ('FAILED  {0}. See the report for the logs and what to try.' -f $output.AppName)
+    }
     $output
 }

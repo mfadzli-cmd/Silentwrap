@@ -54,6 +54,19 @@ function New-SWPackage {
     For .exe installers: the app's exact name in Add or Remove Programs.
     Defaults to AppName.
 
+    .PARAMETER InstallArguments
+    For .exe installers: the silent install switches to use instead of the
+    ones Silentwrap detected. Required for an installer that Silentwrap does
+    not recognise (type Unknown), for example from the vendor's deployment
+    guide. Silentwrap never guesses switches, but it proves yours: run
+    Test-SWPackage before you trust them.
+
+    .PARAMETER UninstallArguments
+    For .exe installers: the silent switches for the app's uninstaller, used
+    instead of the detected ones. When left out for an Unknown installer,
+    PSADT runs the uninstall command from the app's uninstall registry entry
+    as it is.
+
     .PARAMETER Force
     Replaces an existing package folder. Silentwrap only replaces a folder
     that it created (one with a silentwrap.json file).
@@ -67,6 +80,12 @@ function New-SWPackage {
     Get-SWInstallerInfo -Path .\setup.exe | New-SWPackage -OutputPath C:\Packages -AppVersion 2.1.0
 
     Uses the detection result from the pipeline and sets the version.
+
+    .EXAMPLE
+    New-SWPackage -Path .\vendor-setup.exe -OutputPath C:\Packages -InstallArguments '-silent -accepteula' -UninstallArguments '-silent'
+
+    Packages an installer that Silentwrap does not recognise, with the
+    switches from the vendor's documentation. Test-SWPackage proves them.
 
     .EXAMPLE
     New-SWPackage -Path .\app.msi -OutputPath C:\Packages -WhatIf
@@ -102,6 +121,12 @@ function New-SWPackage {
 
         [string]$UninstallDisplayName,
 
+        [ValidateNotNullOrEmpty()]
+        [string]$InstallArguments,
+
+        [AllowEmptyString()]
+        [string]$UninstallArguments,
+
         [switch]$Force
     )
 
@@ -111,9 +136,22 @@ function New-SWPackage {
             $info = Get-SWInstallerInfo -Path $Path -ErrorAction Stop
         }
 
-        if ($info.InstallerType -eq 'Unknown') {
-            Write-Error -Message "Silentwrap could not recognise '$($info.FileName)', so it does not know its silent switches and will not create a package for it." -Category InvalidData -TargetObject $info.Path
+        $customSwitches = $PSBoundParameters.ContainsKey('InstallArguments') -or $PSBoundParameters.ContainsKey('UninstallArguments')
+        if ($customSwitches -and $info.InstallerType -eq 'Msi') {
+            Write-Error -Message '-InstallArguments and -UninstallArguments are for .exe installers. An MSI is installed with the standard Windows Installer switches.' -Category InvalidArgument -TargetObject $info.Path
             return
+        }
+        if ($info.InstallerType -eq 'Unknown' -and -not $InstallArguments) {
+            Write-Error -Message "Silentwrap could not recognise '$($info.FileName)', so it does not know its silent switches and will not guess them. If the vendor documents silent switches, give them with -InstallArguments (and -UninstallArguments); the Sandbox test will prove them." -Category InvalidData -TargetObject $info.Path
+            return
+        }
+        $installArgumentList = $info.InstallArguments
+        if ($PSBoundParameters.ContainsKey('InstallArguments')) {
+            $installArgumentList = $InstallArguments
+        }
+        $uninstallArgumentList = $info.UninstallArguments
+        if ($PSBoundParameters.ContainsKey('UninstallArguments')) {
+            $uninstallArgumentList = $UninstallArguments
         }
         if (-not (Test-Path -LiteralPath $info.Path -PathType Leaf)) {
             Write-Error -Message "The installer '$($info.Path)' no longer exists." -Category ObjectNotFound -TargetObject $info.Path
@@ -199,13 +237,16 @@ function New-SWPackage {
             }
         }
         else {
+            if ($customSwitches) {
+                $warnings.Add('The silent switches were given with -InstallArguments or -UninstallArguments, not detected. Only the Sandbox test shows whether they work.')
+            }
             $warnings.Add("Uninstall looks for an app named exactly '$displayName' in Add or Remove Programs. This name comes from the installer's version info and is not confirmed until the Sandbox test.")
         }
         $warnings.Add('The generated script is not signed. Sign it if your organisation requires signed scripts.')
 
         $blocks = Get-SWDeploymentBlock -InstallerType $info.InstallerType -FileName $info.FileName `
-            -InstallArguments $info.InstallArguments -UninstallArguments $info.UninstallArguments `
-            -ProductCode $info.ProductCode -UninstallDisplayName $displayName -AdditionalMsiArgument $additionalMsiArguments
+            -InstallArguments $installArgumentList -UninstallArguments $uninstallArgumentList `
+            -ProductCode $info.ProductCode -UninstallDisplayName $displayName -AdditionalMsiArgument $additionalMsiArguments -CustomSwitches:$customSwitches
 
         $silentwrapVersion = $MyInvocation.MyCommand.Module.Version.ToString()
         $today = (Get-Date).ToString('yyyy-MM-dd')
@@ -245,8 +286,9 @@ function New-SWPackage {
                 Sha256             = $info.Sha256
                 InstallerType      = $info.InstallerType
                 Confidence         = $info.Confidence
-                InstallArguments   = $info.InstallArguments
-                UninstallArguments = $info.UninstallArguments
+                InstallArguments   = $installArgumentList
+                UninstallArguments = $uninstallArgumentList
+                SwitchesSource     = $(if ($customSwitches) { 'User' } else { 'Rules' })
                 ProductCode        = $info.ProductCode
                 UpgradeCode        = $info.UpgradeCode
                 Documentation      = $info.Documentation

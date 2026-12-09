@@ -134,6 +134,9 @@ function ConvertTo-SWReportMarkdown {
         if ($test.Retested) {
             & $add ('- {0} Silentwrap corrected the uninstall step and ran the whole test again; this report is for the second run.' -f (& $md $test.RetestReason))
         }
+        elseif ((Get-SWPropertyValue $test 'CorrectedDuringTest') -eq $true) {
+            & $add ('- {0} Silentwrap corrected the uninstall step during the test, before uninstalling, and checked that the package has the same script that ran.' -f (& $md $test.RetestReason))
+        }
         if ($RunResult) {
             & $add ('- Test machine: {0}, Windows PowerShell {1}, running as administrator: {2}' -f (& $md $RunResult.OSVersion), $RunResult.PowerShellVersion, $RunResult.IsElevated)
         }
@@ -194,7 +197,12 @@ function ConvertTo-SWReportMarkdown {
 
     & $add '## How the installer was identified'
     & $add
-    & $add ('Silentwrap identified the installer as **{0}** with {1} confidence. Switches: `{2}` to install, `{3}` to uninstall, as documented at {4}.' -f (Get-SWPropertyValue $Metadata 'Installer.InstallerType'), (Get-SWPropertyValue $Metadata 'Installer.Confidence'), (& $codeSpan (Get-SWPropertyValue $Metadata 'Installer.InstallArguments')), (& $codeSpan (Get-SWPropertyValue $Metadata 'Installer.UninstallArguments')), (Get-SWPropertyValue $Metadata 'Installer.Documentation'))
+    if ((Get-SWPropertyValue $Metadata 'Installer.SwitchesSource') -eq 'User') {
+        & $add ('Silentwrap identified the installer as **{0}** with {1} confidence. The switches were given by the person who made the package, not detected: `{2}` to install, `{3}` to uninstall. The test above is the evidence that they work.' -f (Get-SWPropertyValue $Metadata 'Installer.InstallerType'), (Get-SWPropertyValue $Metadata 'Installer.Confidence'), (& $codeSpan (Get-SWPropertyValue $Metadata 'Installer.InstallArguments')), (& $codeSpan (Get-SWPropertyValue $Metadata 'Installer.UninstallArguments')))
+    }
+    else {
+        & $add ('Silentwrap identified the installer as **{0}** with {1} confidence. Switches: `{2}` to install, `{3}` to uninstall, as documented at {4}.' -f (Get-SWPropertyValue $Metadata 'Installer.InstallerType'), (Get-SWPropertyValue $Metadata 'Installer.Confidence'), (& $codeSpan (Get-SWPropertyValue $Metadata 'Installer.InstallArguments')), (& $codeSpan (Get-SWPropertyValue $Metadata 'Installer.UninstallArguments')), (Get-SWPropertyValue $Metadata 'Installer.Documentation'))
+    }
     & $add
     $evidence = @(Get-SWPropertyValue $Metadata 'Installer.Evidence' | Where-Object { $_ })
     if ($evidence.Count -gt 0) {

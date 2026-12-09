@@ -166,7 +166,7 @@ function New-SWTestInstaller {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
-        [ValidateSet('Nsis', 'InnoSetup', 'InnoSetupLoader', 'WixBurn', 'InstallShield', 'PlainExe', 'Msi', 'CompoundNotMsi', 'Text')]
+        [ValidateSet('Nsis', 'InnoSetup', 'InnoSetupLoader', 'WixBurn', 'SevenZip', 'InstallShield', 'PlainExe', 'Msi', 'CompoundNotMsi', 'Text')]
         [string]$Kind,
 
         [Parameter(Mandatory)]
@@ -203,6 +203,14 @@ function New-SWTestInstaller {
                 @{ Name = '.text'; Data = $filler }
                 @{ Name = '.wixburn'; Data = (Join-SWTestByte 'hex:00C0FFEE' $filler) }
             ) -Overlay $filler -Machine 0x8664 -Pe32Plus
+        }
+        'SevenZip' {
+            # Version info of 7-Zip's installer, then the appended 7z archive.
+            $rsrc = Join-SWTestByte 'utf16:7-Zip Installer' 'hex:0000' 'utf16:7zipInstall.exe'
+            return New-SWTestPeFile -Path (Join-Path $Directory '7z-setup.exe') -Section @(
+                @{ Name = '.text'; Data = $filler }
+                @{ Name = '.rsrc'; Data = $rsrc }
+            ) -Overlay (Join-SWTestByte 'hex:377ABCAF271C' $filler)
         }
         'InstallShield' {
             $rsrc = Join-SWTestByte 'utf16:InstallShield (R) Setup Launcher'
@@ -417,6 +425,7 @@ function New-SWTestRunResult {
         [string[]]$Failures = @(),
         [string]$DisplayVersion = '1.0',
         [string]$Publisher,
+        $UninstallNameCorrection = $null,
         [string]$RunPath = (Join-Path ([System.IO.Path]::GetTempPath()) ('silentwrap-run-' + [guid]::NewGuid().ToString('N')))
     )
 
@@ -436,6 +445,7 @@ function New-SWTestRunResult {
         DetectedAfterInstall   = $true
         DetectedAfterUninstall = $DetectedAfterUninstall
         ObservedApp            = $observed
+        UninstallNameCorrection = $UninstallNameCorrection
         Leftovers              = @()
         Failures               = $Failures
         OSVersion              = 'Microsoft Windows NT 10.0.26100.0'
@@ -443,5 +453,37 @@ function New-SWTestRunResult {
         IsElevated             = $true
         RunPath                = $RunPath
         TestHost               = 'Sandbox'
+    }
+}
+
+function Get-SWTestRenamedScriptHash {
+    <#
+    .SYNOPSIS
+    Returns the SHA256 that the harness reports after renaming the uninstall in a package script.
+
+    .DESCRIPTION
+    Applies the module's own rename to the script text and hashes it as UTF-8
+    with a byte order mark, the way the harness writes it.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)]
+        [string]$ScriptPath,
+
+        [Parameter(Mandatory)]
+        [string]$DisplayName
+    )
+
+    $text = [System.IO.File]::ReadAllText($ScriptPath)
+    $renamed = & (Get-Module -Name Silentwrap) { param($Text, $Name) ConvertTo-SWRenamedUninstall -ScriptText $Text -DisplayName $Name } $text $DisplayName
+    $encoding = New-Object -TypeName System.Text.UTF8Encoding -ArgumentList $true
+    $bytes = [byte[]]($encoding.GetPreamble() + $encoding.GetBytes($renamed))
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        return ([System.BitConverter]::ToString($sha.ComputeHash($bytes)) -replace '-', '')
+    }
+    finally {
+        $sha.Dispose()
     }
 }

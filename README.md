@@ -1,10 +1,15 @@
 # Silentwrap
 
+[![CI](https://github.com/mfadzli-cmd/Silentwrap/actions/workflows/ci.yml/badge.svg)](https://github.com/mfadzli-cmd/Silentwrap/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+![PowerShell 5.1 | 7](https://img.shields.io/badge/PowerShell-5.1%20%7C%207-5391FE)
+![Windows 10 | 11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6)
+
 **Other tools guess the switches. Silentwrap proves them.**
 
 Silentwrap turns a Windows installer (`.msi` or `.exe`) into an Intune Win32 app package that has already been tested. It works out the silent install and uninstall commands, runs them in Windows Sandbox, checks that the app is detected after install and gone after uninstall, and only then builds the `.intunewin` package, the Intune settings and a test report.
 
-> **Status:** version 0.1.0, the first complete version. Every step is tested on GitHub's Windows runners, including real installs of real apps. The Windows Sandbox test host still needs a check on a physical Windows PC before the release is tagged. See [the plan](docs/PLAN.md) and the [changelog](CHANGELOG.md).
+> **Status:** version 0.1.0, the first complete version. Every step is tested on GitHub's Windows runners, including real installs of real apps, and the Windows Sandbox test host has been checked on a physical Windows PC. See [the plan](docs/PLAN.md) and the [changelog](CHANGELOG.md).
 
 ## What you get
 
@@ -36,8 +41,28 @@ cd Silentwrap
 Set-ExecutionPolicy -Scope Process -ExecutionPolicy RemoteSigned   # this window only
 Import-Module .\Silentwrap\Silentwrap.psd1
 
-Invoke-Silentwrap -Path C:\Installers\npp.8.9.9.1.Installer.x64.exe -OutputPath C:\Packages -Verbose
+Invoke-Silentwrap -Path C:\Installers\npp.8.9.9.1.Installer.x64.exe -OutputPath C:\Packages
 ```
+
+While it runs, it prints one line per step and shows a progress bar during the Sandbox test:
+
+```text
+Silentwrap 0.1.0: npp.8.9.9.1.Installer.x64.exe
+[1/5] Identify  Nsis installer, High confidence.
+                Silent install switches: /S
+[2/5] Package   Notepad++ 8.991: C:\Packages\Notepad_8.991
+[3/5] Test      Installing and uninstalling in Windows Sandbox. This usually takes a few minutes.
+                Passed: installed in 11.1 s, detected, uninstalled in 7.7 s, gone.
+                Registered as 'Notepad++ (64-bit x64)', so the uninstall step was corrected.
+[4/5] Build     C:\Packages\Notepad_8.991\Output\Invoke-AppDeployToolkit.intunewin
+[5/5] Report    C:\Packages\Notepad_8.991\report.md
+
+PASSED  Notepad++ 8.9.9.1 is ready for Intune. The settings to enter are in intune.json.
+```
+
+Add `-Quiet` to turn the status lines off in scripts, or `-Verbose` for more detail.
+
+If you downloaded Silentwrap as a ZIP instead of cloning it, unblock the files first, or Windows refuses to load them: `Get-ChildItem -Recurse | Unblock-File`.
 
 `Invoke-Silentwrap` runs five steps. Each step is also a command of its own:
 
@@ -59,6 +84,20 @@ $result.IntuneApp | Format-List displayName, displayVersion, installCommandLine,
 
 Run `Get-Help <command> -Full` for every option.
 
+### An installer Silentwrap doesn't recognise
+
+Silentwrap never guesses switches. When it can't identify an installer, it stops after step 1. If the vendor documents silent switches (look for a "silent install", "unattended" or "deployment" guide), give them yourself and Silentwrap proves them in the Sandbox like any other:
+
+```powershell
+Invoke-Silentwrap -Path .\vendor-setup.exe -OutputPath C:\Packages `
+    -AppName 'Vendor Tool' -AppVersion '4.2' `
+    -InstallArguments '-silent -accepteula' -UninstallArguments '-silent'
+```
+
+The report says that the switches came from you, and the test result is the evidence that they work. The same parameters override the detected switches for a recognised installer, for example an InstallShield InstallScript project with a recorded response file.
+
+If you think Silentwrap should recognise the installer, please [open an "installer not recognised" issue](https://github.com/mfadzli-cmd/Silentwrap/issues/new?template=installer-not-recognised.yml).
+
 ## An example
 
 This is part of a report from the CI run that packaged Notepad++ 8.9.9.1 (NSIS installer):
@@ -72,9 +111,22 @@ This is part of a report from the CI run that packaged Notepad++ 8.9.9.1 (NSIS i
 >
 > - Detection rule after install: **found** (expected: found)
 > - Detection rule after uninstall: **not found** (expected: not found)
-> - The app registered in Add or Remove Programs as 'Notepad++ (64-bit x64)', not 'Notepad++'. Silentwrap corrected the uninstall step and ran the whole test again; this report is for the second run.
+> - The app registered in Add or Remove Programs as 'Notepad++ (64-bit x64)', not 'Notepad++'. Silentwrap corrected the uninstall step during the test, before uninstalling, and checked that the package has the same script that ran.
 
-The version information in the Notepad++ installer says "Notepad++", version "8.991". The app registers as "Notepad++ (64-bit x64)", version "8.9.9.1". A tool that only reads the installer would have produced an uninstall command that finds nothing. The test caught the difference, and Silentwrap fixed the command and proved it again.
+The version information in the Notepad++ installer says "Notepad++", version "8.991". The app registers as "Notepad++ (64-bit x64)", version "8.9.9.1". A tool that only reads the installer would have produced an uninstall command that finds nothing. The test caught the difference, and Silentwrap fixed the command and proved the fixed version in the same run.
+
+## Tested with
+
+These installers are packaged, installed and uninstalled for real by the end-to-end tests on every change (Local test host on GitHub's Windows runners). Some were also run in Windows Sandbox on a physical PC:
+
+| App | Installer | Type | Windows Sandbox | Notes |
+|---|---|---|---|---|
+| Notepad++ 8.9.9.1 | `.exe` | NSIS | Passed | Registers under another name, so the uninstall step is corrected during the test |
+| Notepad++ 8.9.9.1 | `.msi` | MSI | Passed | Detection by ProductCode |
+| WinMerge 2.16.60.2 | `.exe` | Inno Setup | Passed | Registers under another name, so the uninstall step is corrected during the test |
+| WiX 7.0.1 Additional Tools | `.exe` | WiX Burn | Not yet | |
+
+The integration tests also check the detection of the 7-Zip `.exe` and `.msi` on every change.
 
 ## How it works
 
@@ -88,9 +140,10 @@ Silentwrap reads the file's headers and searches it for markers of each installe
 | WiX Burn | `.wixburn` PE section | `/quiet /norestart` | `/uninstall /quiet /norestart` |
 | NSIS | NSIS header signature | `/S` | `/S` (and waits for the uninstaller's hand-off) |
 | Inno Setup | Setup data header, loader table | `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-` | `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART` |
+| 7-Zip | 7-Zip installer version info | `/S` | `/S` (and waits for the uninstaller's hand-off) |
 | InstallShield | InstallShield markers | `/s /v"/qn REBOOT=ReallySuppress"` (Basic MSI) | from the uninstall registry entry |
 
-Each switch comes from the vendor's documentation, which [the rules file](Silentwrap/Data/InstallerRules.psd1) links to. An installer that matches none of these is reported as **Unknown**, and Silentwrap stops. It doesn't guess.
+Each switch comes from the vendor's documentation, which [the rules file](Silentwrap/Data/InstallerRules.psd1) links to. An installer that matches none of these is reported as **Unknown**, and Silentwrap stops. It doesn't guess, but you can [give the switches yourself](#an-installer-silentwrap-doesnt-recognise).
 
 ### 2. Generate the package
 
@@ -107,7 +160,7 @@ Silentwrap starts a Sandbox with networking, clipboard and printer sharing turne
 5. uninstalls the same way
 6. checks that the rule no longer finds it, and lists anything still left in Add or Remove Programs
 
-If the app registered under a different name than expected, Silentwrap corrects the uninstall step and runs the whole test again.
+If the app registered under a different name than expected (common for `.exe` installers), the test corrects the uninstall step in its copy of the package before step 5. Silentwrap then makes the same change to your package and checks that it is byte for byte the script that ran. If it isn't, Silentwrap runs the whole test again, so the result always belongs to the final script.
 
 ### 4. Build only what passed
 
@@ -139,11 +192,23 @@ If the app registered under a different name than expected, Silentwrap corrects 
 ## Limitations
 
 - **InstallShield InstallScript** projects need a recorded response file. Silentwrap gives the Basic MSI switches, and the test shows whether they work.
-- **Installer formats beyond the five above** are reported as Unknown. For example, 7-Zip's `.exe` uses 7-Zip's own format.
+- **Installer formats beyond the six above** are reported as Unknown. Give documented switches with `-InstallArguments` to package them anyway.
 - **Architecture** is set to x64 only, because the test runs on 64-bit Windows. The minimum OS is left for you to choose.
 - **Per-user installs** (apps that register only under HKCU) are reported and fail the test, because Intune installs in the system context.
 - **Reboots:** exit codes 3010 and 1641 count as success with a reboot required. The test doesn't restart the Sandbox.
 - **One test at a time:** Windows allows only one Sandbox at a time.
+
+## Troubleshooting
+
+| Problem | What to do |
+|---|---|
+| "Windows Sandbox is not turned on" | Turn on the **Windows Sandbox** optional feature (Windows 10 or 11 Pro, Enterprise or Education), with virtualization enabled in the BIOS or UEFI, and restart. Windows Home doesn't have Windows Sandbox. |
+| "Windows Sandbox is already running" | Windows allows one Sandbox at a time. Close the open one and run again. |
+| "...cannot be loaded because running scripts is disabled" | Run `Set-ExecutionPolicy -Scope Process -ExecutionPolicy RemoteSigned` in that window. |
+| "...is not digitally signed" after downloading a ZIP | Unblock the files: `Get-ChildItem -Recurse \| Unblock-File`. |
+| The test times out | The installer may be waiting for input, or downloading. Check `Tests\<run id>\results\progress.json` and the PSADT log. For installers that download during install, add `-AllowNetwork`. Raise the limit with `-TimeoutMinutes`. |
+| Install exits with 1603, or the detection rule doesn't find the app | Open the logs in `Tests\<run id>\results\logs`. The report lists what the install added to Add or Remove Programs. |
+| "...registered itself for the current user only" | The installer made a per-user install. Look for a vendor switch for an all-users install, and give it with `-InstallArguments`. |
 
 ## After version 0.1
 
@@ -164,6 +229,10 @@ Silentwrap builds on ideas from the community. If you only need switches or a qu
 - [IntunePrepTool](https://github.com/rink-turksma/IntunePrepTool): packaging and upload to Intune
 - [SwitchCraft](https://github.com/FaserF/SwitchCraft): packaging assistant with switch detection
 - [PSAppDeployToolkit](https://github.com/PSAppDeployToolkit/PSAppDeployToolkit): the deployment framework Silentwrap generates scripts for
+
+## Contributing
+
+Bug reports, new installer rules and fixes are welcome. Please read [CONTRIBUTING.md](CONTRIBUTING.md) first; it explains how to run the tests and how to add an installer type. To report a security problem, follow [SECURITY.md](SECURITY.md) instead of opening an issue.
 
 ## Development
 

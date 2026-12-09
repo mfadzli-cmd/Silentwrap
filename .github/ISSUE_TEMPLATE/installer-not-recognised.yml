@@ -1,0 +1,41 @@
+name: Installer not recognised
+description: Silentwrap reported an installer as Unknown, or detected the wrong type.
+labels: [installer-rules]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Silentwrap only ships silent switches that the installer's vendor documents, so the vendor's page is the most useful thing you can add.
+        While you wait, you can package the installer with your own switches: `Invoke-Silentwrap -Path .\setup.exe -OutputPath C:\Packages -InstallArguments '...'`.
+  - type: input
+    id: app
+    attributes:
+      label: App and version
+      placeholder: Contoso Editor 4.2
+    validations:
+      required: true
+  - type: input
+    id: download
+    attributes:
+      label: Public download link
+      description: Silentwrap's tests download real installers, so a stable link to the exact file helps most.
+    validations:
+      required: true
+  - type: input
+    id: docs
+    attributes:
+      label: Vendor documentation for silent install
+      description: A page from the vendor or the installer tool's documentation that lists the silent switches.
+  - type: textarea
+    id: detection
+    attributes:
+      label: Output of Get-SWInstallerInfo
+      description: Run `Get-SWInstallerInfo -Path .\setup.exe | Format-List *` and paste the output.
+      render: text
+    validations:
+      required: true
+  - type: input
+    id: switches
+    attributes:
+      label: Switches that worked for you
+      description: If you have packaged this installer before, which install and uninstall switches worked?
