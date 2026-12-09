@@ -1,0 +1,277 @@
+# Helpers that build small test files during the test run.
+#
+# Silentwrap does not commit third-party installers. Instead these helpers write
+# minimal PE files with the same structures and markers that real installers
+# have, so the detection logic can be tested on any platform. Tests against real
+# installers are in tests/Integration and download pinned files.
+
+function New-SWTestPeFile {
+    <#
+    .SYNOPSIS
+    Writes a minimal PE file with the given sections, overlay and signature block.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [string]$Path,
+
+        # Each section is @{ Name = '.text'; Data = [byte[]] }.
+        [hashtable[]]$Section = @(@{ Name = '.text'; Data = [byte[]](0x90, 0x90, 0xC3) }),
+
+        [byte[]]$Overlay = @(),
+
+        [int]$CertificateSize = 0,
+
+        [ValidateSet(0x014C, 0x8664, 0xAA64)]
+        [int]$Machine = 0x014C,
+
+        [switch]$Pe32Plus
+    )
+
+    $fileAlignment = 0x200
+    $headersSize = 0x400
+    $peOffset = 0x80
+    $optionalHeaderSize = 224
+    $directoryStart = 96
+    $magic = 0x10B
+    if ($Pe32Plus) {
+        $optionalHeaderSize = 240
+        $directoryStart = 112
+        $magic = 0x20B
+    }
+
+    # Lay out the section data after the headers.
+    $layout = @()
+    $position = $headersSize
+    foreach ($item in $Section) {
+        $data = [byte[]]$item.Data
+        $rawSize = [int]([System.Math]::Ceiling($data.Length / $fileAlignment) * $fileAlignment)
+        $layout += , @{ Name = $item.Name; Data = $data; Offset = $position; RawSize = $rawSize }
+        $position += $rawSize
+    }
+    $overlayOffset = $position
+    $certificateOffset = $overlayOffset + $Overlay.Length
+
+    $memory = New-Object -TypeName System.IO.MemoryStream
+    $writer = New-Object -TypeName System.IO.BinaryWriter -ArgumentList $memory
+    try {
+        # DOS header.
+        $writer.Write([uint16]0x5A4D)
+        $memory.Position = 0x3C
+        $writer.Write([int32]$peOffset)
+
+        # PE signature and COFF header.
+        $memory.Position = $peOffset
+        $writer.Write([uint32]0x00004550)
+        $writer.Write([uint16]$Machine)
+        $writer.Write([uint16]$layout.Count)
+        $writer.Write([uint32]0)
+        $writer.Write([uint32]0)
+        $writer.Write([uint32]0)
+        $writer.Write([uint16]$optionalHeaderSize)
+        $writer.Write([uint16]0x0102)
+
+        # Optional header: magic, the number of data directories and the certificate table.
+        $optionalHeaderStart = $memory.Position
+        $writer.Write([uint16]$magic)
+        $memory.Position = $optionalHeaderStart + $directoryStart - 4
+        $writer.Write([uint32]16)
+        if ($CertificateSize -gt 0) {
+            $memory.Position = $optionalHeaderStart + $directoryStart + (4 * 8)
+            $writer.Write([uint32]$certificateOffset)
+            $writer.Write([uint32]$CertificateSize)
+        }
+
+        # Section table.
+        $memory.Position = $optionalHeaderStart + $optionalHeaderSize
+        $virtualAddress = 0x1000
+        foreach ($item in $layout) {
+            $nameBytes = New-Object -TypeName 'byte[]' -ArgumentList 8
+            $ascii = [System.Text.Encoding]::ASCII.GetBytes($item.Name)
+            [System.Array]::Copy($ascii, $nameBytes, [System.Math]::Min(8, $ascii.Length))
+            $writer.Write($nameBytes)
+            $writer.Write([uint32]$item.Data.Length)
+            $writer.Write([uint32]$virtualAddress)
+            $writer.Write([uint32]$item.RawSize)
+            $writer.Write([uint32]$item.Offset)
+            $writer.Write((New-Object -TypeName 'byte[]' -ArgumentList 16))
+            $virtualAddress += 0x1000
+        }
+
+        # Section data, overlay and signature block.
+        foreach ($item in $layout) {
+            $memory.Position = $item.Offset
+            $writer.Write($item.Data)
+        }
+        $memory.Position = $overlayOffset
+        if ($memory.Length -lt $overlayOffset) {
+            $memory.SetLength($overlayOffset)
+        }
+        if ($Overlay.Length -gt 0) {
+            $writer.Write($Overlay)
+        }
+        if ($CertificateSize -gt 0) {
+            $writer.Write((New-Object -TypeName 'byte[]' -ArgumentList $CertificateSize))
+        }
+        $writer.Flush()
+        [System.IO.File]::WriteAllBytes($Path, $memory.ToArray())
+    }
+    finally {
+        $writer.Dispose()
+    }
+
+    return Get-Item -LiteralPath $Path
+}
+
+function Join-SWTestByte {
+    <#
+    .SYNOPSIS
+    Joins byte arrays, hex strings and ASCII text into one byte array.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(ValueFromRemainingArguments)]
+        [object[]]$Part
+    )
+
+    $list = New-Object -TypeName System.Collections.Generic.List[byte]
+    foreach ($item in $Part) {
+        if ($item -is [byte[]]) {
+            $list.AddRange($item)
+        }
+        elseif ($item -is [byte]) {
+            $list.Add($item)
+        }
+        elseif ($item -is [string] -and $item.StartsWith('hex:')) {
+            $hex = $item.Substring(4)
+            for ($i = 0; $i -lt $hex.Length; $i += 2) {
+                $list.Add([System.Convert]::ToByte($hex.Substring($i, 2), 16))
+            }
+        }
+        elseif ($item -is [string] -and $item.StartsWith('utf16:')) {
+            $list.AddRange([System.Text.Encoding]::Unicode.GetBytes($item.Substring(6)))
+        }
+        else {
+            $list.AddRange([System.Text.Encoding]::ASCII.GetBytes([string]$item))
+        }
+    }
+    return , $list.ToArray()
+}
+
+function New-SWTestInstaller {
+    <#
+    .SYNOPSIS
+    Writes a small file that carries the markers of one installer type.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [ValidateSet('Nsis', 'InnoSetup', 'InnoSetupLoader', 'WixBurn', 'InstallShield', 'PlainExe', 'Msi', 'CompoundNotMsi', 'Text')]
+        [string]$Kind,
+
+        [Parameter(Mandatory)]
+        [string]$Directory
+    )
+
+    $filler = New-Object -TypeName 'byte[]' -ArgumentList 2048
+    switch ($Kind) {
+        'Nsis' {
+            # NSIS first header: flags, 0xDEADBEEF, 'NullsoftInst'.
+            $overlay = Join-SWTestByte 'hex:00000000' 'hex:EFBEADDE' 'NullsoftInst' $filler
+            $rsrc = Join-SWTestByte '<assemblyIdentity name="Nullsoft.NSIS.exehead" />'
+            return New-SWTestPeFile -Path (Join-Path $Directory 'nsis-setup.exe') -Section @(
+                @{ Name = '.text'; Data = $filler }
+                @{ Name = '.rsrc'; Data = $rsrc }
+            ) -Overlay $overlay -CertificateSize 512
+        }
+        'InnoSetup' {
+            $overlay = Join-SWTestByte $filler 'Inno Setup Setup Data (6.2.2)' 'hex:00' $filler
+            $rsrc = Join-SWTestByte 'utf16:This installation was built with Inno Setup.'
+            return New-SWTestPeFile -Path (Join-Path $Directory 'inno-setup.exe') -Section @(
+                @{ Name = 'CODE'; Data = $filler }
+                @{ Name = '.rsrc'; Data = $rsrc }
+            ) -Overlay $overlay
+        }
+        'InnoSetupLoader' {
+            $data = Join-SWTestByte $filler 'hex:72446C507453CDE6D77B0B2A' $filler
+            return New-SWTestPeFile -Path (Join-Path $Directory 'inno-loader.exe') -Section @(
+                @{ Name = '.rsrc'; Data = $data }
+            )
+        }
+        'WixBurn' {
+            return New-SWTestPeFile -Path (Join-Path $Directory 'burn-bundle.exe') -Section @(
+                @{ Name = '.text'; Data = $filler }
+                @{ Name = '.wixburn'; Data = (Join-SWTestByte 'hex:00C0FFEE' $filler) }
+            ) -Overlay $filler -Machine 0x8664 -Pe32Plus
+        }
+        'InstallShield' {
+            $rsrc = Join-SWTestByte 'utf16:InstallShield (R) Setup Launcher'
+            return New-SWTestPeFile -Path (Join-Path $Directory 'installshield-setup.exe') -Section @(
+                @{ Name = '.text'; Data = $filler }
+                @{ Name = '.rsrc'; Data = $rsrc }
+            )
+        }
+        'PlainExe' {
+            return New-SWTestPeFile -Path (Join-Path $Directory 'plain.exe')
+        }
+        'Msi' {
+            $path = Join-Path $Directory 'product.msi'
+            [System.IO.File]::WriteAllBytes($path, (Join-SWTestByte 'hex:D0CF11E0A1B11AE1' $filler))
+            return Get-Item -LiteralPath $path
+        }
+        'CompoundNotMsi' {
+            $path = Join-Path $Directory 'document.doc'
+            [System.IO.File]::WriteAllBytes($path, (Join-SWTestByte 'hex:D0CF11E0A1B11AE1' $filler))
+            return Get-Item -LiteralPath $path
+        }
+        'Text' {
+            $path = Join-Path $Directory 'readme.txt'
+            [System.IO.File]::WriteAllText($path, 'This is not an installer.')
+            return Get-Item -LiteralPath $path
+        }
+    }
+}
+
+function New-SWTestMsiDatabase {
+    <#
+    .SYNOPSIS
+    Creates a real (but empty) MSI database with a Property table. Windows only.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [string]$Path,
+
+        [Parameter(Mandatory)]
+        [hashtable]$Property,
+
+        [string]$Template = 'x64;1033'
+    )
+
+    function Invoke-Com($Object, $Name, $Type, $Arguments) {
+        $flags = [System.Reflection.BindingFlags]$Type
+        return $Object.GetType().InvokeMember($Name, $flags, $null, $Object, $Arguments)
+    }
+
+    $installer = New-Object -ComObject WindowsInstaller.Installer
+    # Mode 3 is msiOpenDatabaseModeCreate.
+    $database = Invoke-Com $installer 'OpenDatabase' 'InvokeMethod' @($Path, 3)
+    $statements = @('CREATE TABLE `Property` (`Property` CHAR(72) NOT NULL, `Value` LONGCHAR NOT NULL LOCALIZABLE PRIMARY KEY `Property`)')
+    foreach ($name in $Property.Keys) {
+        $statements += "INSERT INTO ``Property`` (``Property``, ``Value``) VALUES ('$name', '$($Property[$name])')"
+    }
+    foreach ($sql in $statements) {
+        $view = Invoke-Com $database 'OpenView' 'InvokeMethod' @($sql)
+        [void](Invoke-Com $view 'Execute' 'InvokeMethod' @())
+        [void](Invoke-Com $view 'Close' 'InvokeMethod' @())
+        [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($view)
+    }
+    $summary = Invoke-Com $database 'SummaryInformation' 'GetProperty' @(4)
+    [void](Invoke-Com $summary 'Property' 'SetProperty' @(7, $Template))
+    [void](Invoke-Com $summary 'Persist' 'InvokeMethod' @())
+    [void](Invoke-Com $database 'Commit' 'InvokeMethod' @())
+    foreach ($comObject in @($summary, $database, $installer)) {
+        [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($comObject)
+    }
+    return Get-Item -LiteralPath $Path
+}

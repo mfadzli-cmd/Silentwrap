@@ -1,0 +1,24 @@
+Set-StrictMode -Version 2.0
+
+# Private helpers first, then the public commands that use them.
+foreach ($folder in @('Private', 'Public')) {
+    $folderPath = Join-Path -Path $PSScriptRoot -ChildPath $folder
+    if (Test-Path -LiteralPath $folderPath) {
+        foreach ($file in Get-ChildItem -LiteralPath $folderPath -Filter '*.ps1' -File) {
+            . $file.FullName
+        }
+    }
+}
+
+# The installer rules are data, not code: the built-in detection and (later) the
+# AI checker both read them from this one file.
+$script:SWRulesPath = Join-Path -Path $PSScriptRoot -ChildPath 'Data/InstallerRules.psd1'
+$script:SWRules = Import-PowerShellDataFile -LiteralPath $script:SWRulesPath
+
+Update-TypeData -TypeName 'Silentwrap.InstallerInfo' -DefaultDisplayPropertySet @(
+    'FileName', 'InstallerType', 'Confidence', 'ProductName', 'ProductVersion', 'InstallArguments'
+) -Force
+
+Export-ModuleMember -Function @(
+    'Get-SWInstallerInfo'
+)

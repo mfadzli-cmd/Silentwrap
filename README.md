@@ -4,7 +4,7 @@
 
 Silentwrap turns a Windows installer (`.msi` or `.exe`) into an Intune Win32 app package that has already been tested. It works out the silent install and uninstall commands, runs them in Windows Sandbox, checks that the app is detected after install and gone after uninstall, and only then builds the `.intunewin` package, the Intune fields and a test report.
 
-> **Status:** early work in progress. Nothing here is ready to use yet.
+> **Status:** early work in progress. Nothing here is ready to use yet. Phase 1 of 5 (installer detection) is built; see [the plan](docs/PLAN.md).
 
 ## How it works
 
@@ -28,7 +28,27 @@ Silentwrap builds on ideas from the community. If you only need switches or a qu
 - [SwitchHunt](https://github.com/deadarcher/SwitchHunt): installer analysis in the browser
 - [intunewin-contextprep](https://github.com/imabdk/intunewin-contextprep): right-click packaging
 - [IntunePrepTool](https://github.com/rink-turksma/IntunePrepTool): packaging and upload to Intune
+- [SwitchCraft](https://github.com/FaserF/SwitchCraft): packaging assistant with switch detection
 - [PSAppDeployToolkit](https://github.com/PSAppDeployToolkit/PSAppDeployToolkit): the deployment framework Silentwrap generates scripts for
+
+## Development
+
+Silentwrap is a PowerShell module for Windows PowerShell 5.1 and PowerShell 7.
+
+```powershell
+Import-Module ./Silentwrap/Silentwrap.psd1
+Get-SWInstallerInfo -Path .\setup.exe
+```
+
+Run the tests and the script analyzer:
+
+```powershell
+./build/Invoke-Tests.ps1                     # unit tests
+./build/Invoke-Tests.ps1 -Tag Integration    # downloads a few real installers (pinned by SHA256)
+./build/Invoke-Analyzer.ps1                  # PSScriptAnalyzer
+```
+
+GitHub Actions runs all three on Windows, in both Windows PowerShell 5.1 and PowerShell 7.
 
 ## License
 

@@ -1,0 +1,172 @@
+# Silentwrap plan (v0.1)
+
+> **Status:** agreed on 2026-12-09. Each decision lists the options that were considered, the recommendation and the choice.
+
+## Goal of v0.1
+
+Take one installer (`.msi` or `.exe`), work out how to install and uninstall it silently, prove that in Windows Sandbox, and only then build the Intune package, the Intune fields and a test report.
+
+Not in v0.1: the GUI, AI suggestions, recipes, uploading to Intune. They are planned after the MVP works (see [After the MVP](#after-the-mvp)).
+
+---
+
+## Decision 1: Stack
+
+| | Option | For | Against |
+|---|---|---|---|
+| **A** | **PowerShell module, command line first; WPF GUI after the MVP** | Same language Intune admins read and audit. Runs on Windows PowerShell 5.1 and PowerShell 7. Easy to test with Pester. Can be published to the PowerShell Gallery. A GUI added later only calls the same commands. | No GUI in the first release. |
+| B | PowerShell module plus a WinForms GUI in the MVP | Friendlier first demo. | Roughly doubles the MVP. GUI code is hard to test. Delays the part that matters: proving the switches. |
+| C | C# (.NET 8) app with WPF or WinUI | Best GUI options, one `.exe`. | Needs the .NET runtime or a large self-contained exe. Unsigned exes get blocked by SmartScreen and endpoint protection in many companies. Admins can't read it as easily. PSADT and IntuneWinAppUtil are PowerShell and command-line tools anyway. |
+
+**Recommendation: A.**
+
+Compatibility rules for A:
+
+- Every file runs on Windows PowerShell 5.1 and PowerShell 7 (no `??`, no ternary, no `ForEach-Object -Parallel`, no PS 7-only parameters).
+- The module manifest sets `PowerShellVersion = '5.1'` and `CompatiblePSEditions = 'Desktop', 'Core'`.
+- At runtime Silentwrap needs Windows. Parts that don't touch Windows APIs (reading installer bytes, generating scripts) also run in PowerShell 7 on macOS and Linux, so most tests can run on a developer's Mac.
+
+**Choice:** A. PowerShell module, command line first; WPF GUI after the MVP.
+
+---
+
+## Decision 2: How the Sandbox test works
+
+| | Option | For | Against |
+|---|---|---|---|
+| **A** | **Generated `.wsb` file, a test script that runs at logon, results written to a mapped folder that the host watches** | Works on Windows 10 and 11 Pro, Enterprise and Education with Windows Sandbox turned on. No extra tools. | The host has to poll for a results file. Only one Sandbox can run at a time. |
+| B | The `wsb.exe` command line (Windows 11 24H2 and later): `wsb start`, `wsb exec`, `wsb stop` | Exit codes come back directly, no polling. | Leaves out Windows 10 and older Windows 11 builds. |
+| C | A Hyper-V VM that is reverted to a checkpoint after each test | Any Windows image, can test reboots. | Needs a VM image and setup on every admin's PC. Much heavier. |
+
+**Recommendation: A**, built behind a small "test host" interface so B can be added later as a faster path on 24H2.
+
+How option A works:
+
+1. **Run folder.** For each test Silentwrap creates `out/<app>/<run id>/` with three folders:
+   - `package/`: the PSADT package (mapped read-only)
+   - `harness/`: Silentwrap's in-Sandbox test script (mapped read-only)
+   - `results/`: the only writable folder
+2. **`.wsb` file.** Silentwrap writes `silentwrap.wsb` with those three mapped folders, networking off by default (`-AllowNetwork` turns it on for installers that download), clipboard and printer redirection off, a memory limit, and a `LogonCommand` that starts the test script with `powershell.exe -ExecutionPolicy Bypass -File`.
+3. **Inside the Sandbox** the test script:
+   1. records the uninstall registry keys (64-bit and 32-bit)
+   2. runs `Invoke-AppDeployToolkit.exe -DeploymentType Install -DeployMode Silent` with a time limit, and records the exit code, time taken and PSADT log
+   3. checks the detection rule
+   4. compares the uninstall keys with step 1. The new key is the evidence for the detection rule of an `.exe` installer (name, version, publisher, uninstall string)
+   5. runs the uninstall the same way and checks that the detection rule now fails
+   6. writes `results/progress.json` after each step and `results/result.json` at the end (written to a temp file, then renamed, so the host never reads half a file)
+4. **The host waits.** It starts `WindowsSandbox.exe silentwrap.wsb`, checks `results/` every 2 seconds and shows progress, until `result.json` appears or the time limit (default 30 minutes) runs out. Then it closes the Sandbox. If a Sandbox is already running it stops with a clear message, because Windows allows only one.
+
+Exit codes 3010 and 1641 count as success with "reboot required" in the report.
+
+**If the `.exe` installer registers under a different name than Silentwrap guessed**, Silentwrap updates the script with the name it saw and runs the full test again, so the report always belongs to the final script.
+
+**A second test host, `Local`,** runs the same test script directly on the current machine. It refuses to run unless the machine is marked as disposable (for example the `CI` environment variable on a GitHub runner). GitHub's hosted runners can't run Windows Sandbox, so this is how CI proves the full install, detect, uninstall, detect-gone flow on a real installer.
+
+**Choice:** A. Generated `.wsb`, results folder watched by the host, plus the `Local` test host for disposable machines.
+
+---
+
+## Decision 3: AI suggestions (built after the MVP)
+
+| | Option | For | Against |
+|---|---|---|---|
+| **A** | **Bring your own key, several providers behind one interface: Anthropic, OpenAI, Azure OpenAI** | Many companies already have Azure OpenAI approved. People can use the provider they trust. | More code to test than a single provider. |
+| B | Local model only (Ollama) | Nothing leaves the PC. | Weaker answers on less common installers. Needs a capable PC. |
+| C | No AI, recipes only | Simplest. | Unknown installers stay unsolved. |
+
+**Recommendation: A**, with Ollama as an extra provider later if people ask for it.
+
+How the key is stored:
+
+- Through [SecretManagement](https://learn.microsoft.com/powershell/utility-modules/secretmanagement/overview): the SecretStore vault by default, or any vault the admin already uses (Azure Key Vault, KeePass, 1Password and others).
+- An environment variable (`SILENTWRAP_ANTHROPIC_KEY` and so on) for automation.
+- Silentwrap never writes a key to its config, logs or reports, and redacts it from any error text.
+
+What is sent: only facts about the installer (file name, size, hash, version info, the detected type and the evidence for it). Never the installer itself. The report shows exactly what was sent.
+
+How the rules are written: the known switches per installer type and the safety rules live in one data file (`Silentwrap/Data/InstallerRules.psd1`). The built-in detection and the AI checker both use it. An AI answer must be JSON that matches a fixed schema, and is rejected if it:
+
+- chains or redirects commands (`&`, `|`, `;`, `>`, backticks, `$(`)
+- starts another shell or script host (`cmd`, `powershell`, `wscript` and so on)
+- contains a URL or a path outside the package
+- forces a reboot
+
+An answer that passes the checks is still only a suggestion. It is labelled "AI-suggested" in the report and must pass the same Sandbox test as everything else.
+
+**Choice:** A. Bring your own key, Anthropic, OpenAI and Azure OpenAI. Built after the MVP.
+
+---
+
+## MVP scope
+
+Pick an installer → detect type and switches → generate PSADT v4 scripts → prove in Sandbox (install, detect, uninstall, detect gone) → build the `.intunewin` → show the Intune fields → write a test report.
+
+### Commands
+
+| Command | Does |
+|---|---|
+| `Get-SWInstallerInfo -Path` | Detects the installer type, with a confidence level and the evidence it found. Returns name, version, publisher, silent install and uninstall arguments, and for MSI the ProductCode and UpgradeCode. |
+| `New-SWPackage -Path -OutputPath` | Creates a PSADT v4 package and fills in `Invoke-AppDeployToolkit.ps1`. |
+| `Test-SWPackage -PackagePath [-TestHost Sandbox\|Local]` | Runs the proof described in Decision 2 and returns the result. |
+| `New-SWIntuneWin -PackagePath` | Gets IntuneWinAppUtil (see below) and builds the `.intunewin`. |
+| `Export-SWReport` | Writes `report.md` (test report) and `intune.json` (the Intune fields). |
+| `Invoke-Silentwrap -Path` | Runs all of the above in order and stops if the test fails. No package is built from a failed test. |
+
+### Installer types in v0.1
+
+How each type is recognised, and the switches used. Each type's switches come from the vendor's own documentation, which `InstallerRules.psd1` links to.
+
+| Type | Recognised by | Install | Uninstall |
+|---|---|---|---|
+| MSI | File header and the MSI Property table | `msiexec /i … /qn /norestart` (through PSADT's `Start-ADTMsiProcess`) | by ProductCode |
+| Inno Setup | "Inno Setup" markers in the file and its version info | `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-` | `unins000.exe` from the uninstall key, same switches |
+| NSIS | The NSIS header signature in the installer data | `/S` | uninstaller from the uninstall key with `/S` |
+| WiX Burn | The `.wixburn` section in the PE file | `/quiet /norestart` | `/uninstall /quiet /norestart` |
+| InstallShield | InstallShield markers in the file and version info | Basic MSI: `/s /v"/qn REBOOT=ReallySuppress"`. InstallScript needs a recorded response file, so it is reported as low confidence. | from the uninstall key |
+| Unknown | none of the above | not guessed: reported as unknown (AI suggestions cover this later) | |
+
+Detection reads the file in chunks, so large installers don't load into memory.
+
+### Intune fields
+
+Name, publisher, version, description, install and uninstall commands (`Invoke-AppDeployToolkit.exe -DeploymentType Install -DeployMode Silent` and the uninstall form), install behaviour (System), return codes, detection rule (MSI ProductCode, or the registry rule found in the Sandbox), and requirements (architecture, minimum Windows version).
+
+### IntuneWinAppUtil
+
+- Downloaded from [microsoft/Microsoft-Win32-Content-Prep-Tool](https://github.com/microsoft/Microsoft-Win32-Content-Prep-Tool) at a pinned release tag.
+- Checked against a pinned SHA256 hash, and its Authenticode signature must be valid and signed by Microsoft Corporation.
+- Cached in `%LOCALAPPDATA%\Silentwrap\tools\<version>\`. Never committed, never bundled.
+
+### PSAppDeployToolkit
+
+Silentwrap doesn't bundle PSADT. It installs the PSAppDeployToolkit module from the PowerShell Gallery at a pinned version and uses PSADT's own `New-ADTTemplate` to create the package folder, then fills in the generated `Invoke-AppDeployToolkit.ps1`.
+
+---
+
+## Phases
+
+Each phase ends with passing tests on GitHub Actions and a short review before the next one starts.
+
+| Phase | Builds | Done when |
+|---|---|---|
+| 1 (built) | Module skeleton, `InstallerRules.psd1`, `Get-SWInstallerInfo`, CI | Detection works for all five types. Unit tests use small test files generated during the test run. A separate CI job downloads a few real installers (pinned URLs and hashes, not committed) and checks they are detected correctly. CI runs on Windows PowerShell 5.1 and PowerShell 7, plus PSScriptAnalyzer. |
+| 2 | `New-SWPackage` (PSADT v4) | Generated packages pass PSScriptAnalyzer and load PSADT without errors. |
+| 3 | `Test-SWPackage` with the Sandbox and Local test hosts | The `.wsb` and harness are covered by unit tests; CI proves a real MSI and a real `.exe` end to end with the Local host; one manual Sandbox run on a Windows PC. |
+| 4 | `New-SWIntuneWin`, `Export-SWReport` | Pinned download, hash and signature checks tested (including a tampered file being refused). Report and `intune.json` match the test result. |
+| 5 | `Invoke-Silentwrap`, docs, v0.1.0 | The README walk-through works from a clean Windows PC. |
+
+## Testing and CI
+
+- Pester 5 tests in `tests/`, one file per command.
+- GitHub Actions on `windows-latest`: one job in Windows PowerShell 5.1, one in PowerShell 7, one running PSScriptAnalyzer with the repo's settings file.
+- Tests that need Windows APIs (MSI COM, Authenticode) are tagged so they skip on macOS and Linux.
+
+## After the MVP
+
+In this order unless we decide otherwise:
+
+1. WPF GUI that calls the same commands
+2. AI suggestions (Decision 3)
+3. Recipes: save the answers for an app so the next version can be packaged in one step
+4. `wsb.exe` test host for Windows 11 24H2 and later
+5. Optional upload to Intune through Microsoft Graph
