@@ -146,3 +146,122 @@ Describe 'ConvertTo-SWMarkerByte' {
         { InModuleScope Silentwrap -Parameters @{ Marker = $Marker } { ConvertTo-SWMarkerByte -Marker $Marker } } | Should -Throw
     }
 }
+
+Describe 'ConvertTo-SWPSLiteral' {
+    It 'turns <Name> into one string constant with the same text' -ForEach @(
+        @{ Name = 'plain text'; Value = 'Contoso App'; Expected = 'Contoso App' }
+        @{ Name = 'an apostrophe'; Value = "O'Reilly"; Expected = "O'Reilly" }
+        @{ Name = 'typographic quotes'; Value = ('a' + [char]0x2018 + 'b' + [char]0x2019 + 'c' + [char]0x201A + 'd' + [char]0x201B); Expected = ('a' + [char]0x2018 + 'b' + [char]0x2019 + 'c' + [char]0x201A + 'd' + [char]0x201B) }
+        @{ Name = 'a subexpression'; Value = '$(Remove-Item C:\) and $env:PATH'; Expected = '$(Remove-Item C:\) and $env:PATH' }
+        @{ Name = 'new lines and control characters'; Value = "a`r`nb`tc`0d"; Expected = 'abcd' }
+        @{ Name = 'a line separator'; Value = ('a' + [char]0x2028 + 'b'); Expected = 'ab' }
+        @{ Name = 'an empty string'; Value = ''; Expected = '' }
+    ) {
+        $literal = InModuleScope Silentwrap -Parameters @{ Value = $Value } { ConvertTo-SWPSLiteral -Value $Value }
+
+        $errors = $null
+        $ast = [System.Management.Automation.Language.Parser]::ParseInput('$x = ' + $literal, [ref]$null, [ref]$errors)
+        $errors | Should -BeNullOrEmpty
+        $value = $ast.EndBlock.Statements[0].Right.Expression
+        $value | Should -BeOfType ([System.Management.Automation.Language.StringConstantExpressionAst])
+        $value.Value | Should -BeExactly $Expected
+    }
+
+    It 'turns $null into an empty string' {
+        InModuleScope Silentwrap { ConvertTo-SWPSLiteral -Value $null } | Should -BeExactly "''"
+    }
+}
+
+Describe 'ConvertTo-SWPsadtScript' {
+    BeforeAll {
+        $templatePath = New-SWTestPsadtTemplate -Destination $fixtures -Name 'template'
+        $template = [System.IO.File]::ReadAllText((Join-Path $templatePath 'Invoke-AppDeployToolkit.ps1'))
+        $blocks = @{ Install = @('Start-ADTProcess -FilePath a.exe'); Uninstall = @('Uninstall-ADTApplication -Name a'); Repair = @('Start-ADTProcess -FilePath a.exe') }
+    }
+
+    It 'stops when a task comment is missing' {
+        $broken = New-SWTestPsadtTemplate -Destination $fixtures -Name 'no-repair' -WithoutRepairAnchor
+        $text = [System.IO.File]::ReadAllText((Join-Path $broken 'Invoke-AppDeployToolkit.ps1'))
+
+        { InModuleScope Silentwrap -Parameters @{ Text = $text; Blocks = $blocks } { ConvertTo-SWPsadtScript -TemplateText $Text -SessionValue @{} -TaskBlock $Blocks } } |
+            Should -Throw "*'## <Perform Repair tasks here>' comment in Repair-ADTDeployment*"
+    }
+
+    It 'stops when an $adtSession key is missing' {
+        { InModuleScope Silentwrap -Parameters @{ Text = $template; Blocks = $blocks } { ConvertTo-SWPsadtScript -TemplateText $Text -SessionValue @{ NoSuchKey = "'x'" } -TaskBlock $Blocks } } |
+            Should -Throw "*no 'NoSuchKey'*"
+    }
+
+    It 'stops when the template has no $adtSession hashtable' {
+        $text = $template.Replace('$adtSession = @{', '$otherSession = @{')
+
+        { InModuleScope Silentwrap -Parameters @{ Text = $text; Blocks = $blocks } { ConvertTo-SWPsadtScript -TemplateText $Text -SessionValue @{} -TaskBlock $Blocks } } |
+            Should -Throw '*no $adtSession*'
+    }
+
+    It 'stops when the template does not parse' {
+        { InModuleScope Silentwrap -Parameters @{ Blocks = $blocks } { ConvertTo-SWPsadtScript -TemplateText 'function {' -SessionValue @{} -TaskBlock $Blocks } } |
+            Should -Throw '*does not parse*'
+    }
+
+    It 'keeps the template text that it does not change' {
+        $result = InModuleScope Silentwrap -Parameters @{ Text = $template; Blocks = $blocks } { ConvertTo-SWPsadtScript -TemplateText $Text -SessionValue @{} -TaskBlock $Blocks }
+
+        $result | Should -Match ([regex]::Escape('## <Perform Pre-Installation tasks here>'))
+        $result | Should -Match ([regex]::Escape('DeployAppScriptFriendlyName = $MyInvocation.MyCommand.Name'))
+    }
+}
+
+Describe 'Get-SWDeploymentBlock' {
+    It 'refuses an EXE installer with no install arguments' {
+        { InModuleScope Silentwrap { Get-SWDeploymentBlock -InstallerType Nsis -FileName 'a.exe' -InstallArguments '' -UninstallDisplayName 'A' } } | Should -Throw '*No silent install arguments*'
+    }
+
+    It 'refuses an EXE installer with no uninstall name' {
+        { InModuleScope Silentwrap { Get-SWDeploymentBlock -InstallerType Nsis -FileName 'a.exe' -InstallArguments '/S' -UninstallDisplayName '' } } | Should -Throw '*UninstallDisplayName*'
+    }
+}
+
+Describe 'Get-SWPsadtModule' {
+    BeforeEach {
+        $previousHome = $env:SILENTWRAP_HOME
+        $env:SILENTWRAP_HOME = Join-Path $fixtures ('cache-' + [guid]::NewGuid().ToString('N'))
+        $manifestFolder = Join-Path $env:SILENTWRAP_HOME 'Modules/PSAppDeployToolkit/4.1.8'
+    }
+
+    AfterEach {
+        $env:SILENTWRAP_HOME = $previousHome
+    }
+
+    It 'uses the cached module without downloading it again' {
+        New-Item -ItemType Directory -Path $manifestFolder -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $manifestFolder 'PSAppDeployToolkit.psd1') -Value "@{ ModuleVersion = '4.1.8'; GUID = '8c3c366b-8606-4576-9f2d-4051144f7ca2' }"
+        Mock -ModuleName Silentwrap Save-Module { }
+
+        $path = InModuleScope Silentwrap { Get-SWPsadtModule }
+
+        $path | Should -Be (Join-Path $manifestFolder 'PSAppDeployToolkit.psd1')
+        Should -Invoke -ModuleName Silentwrap Save-Module -Times 0 -Exactly
+    }
+
+    It 'saves the pinned version from the PowerShell Gallery when it is missing' {
+        Mock -ModuleName Silentwrap Save-Module {
+            $folder = Join-Path $Path "$Name/$RequiredVersion"
+            New-Item -ItemType Directory -Path $folder -Force | Out-Null
+            Set-Content -LiteralPath (Join-Path $folder 'PSAppDeployToolkit.psd1') -Value "@{ ModuleVersion = '4.1.8'; GUID = '8c3c366b-8606-4576-9f2d-4051144f7ca2' }"
+        }
+
+        InModuleScope Silentwrap { Get-SWPsadtModule } | Out-Null
+
+        Should -Invoke -ModuleName Silentwrap Save-Module -Times 1 -Exactly -ParameterFilter {
+            $Name -eq 'PSAppDeployToolkit' -and $RequiredVersion -eq '4.1.8' -and $Repository -eq 'PSGallery'
+        }
+    }
+
+    It 'refuses a cached module with the wrong GUID' {
+        New-Item -ItemType Directory -Path $manifestFolder -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $manifestFolder 'PSAppDeployToolkit.psd1') -Value "@{ ModuleVersion = '4.1.8'; GUID = '00000000-0000-0000-0000-000000000000' }"
+
+        { InModuleScope Silentwrap { Get-SWPsadtModule } } | Should -Throw '*needs version 4.1.8 with GUID*'
+    }
+}

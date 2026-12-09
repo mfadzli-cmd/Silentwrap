@@ -15,10 +15,17 @@ foreach ($folder in @('Private', 'Public')) {
 $script:SWRulesPath = Join-Path -Path $PSScriptRoot -ChildPath 'Data/InstallerRules.psd1'
 $script:SWRules = Import-PowerShellDataFile -LiteralPath $script:SWRulesPath
 
+# Pinned versions of the outside tools Silentwrap downloads at runtime.
+$script:SWDependencies = Import-PowerShellDataFile -LiteralPath (Join-Path -Path $PSScriptRoot -ChildPath 'Data/Dependencies.psd1')
+
 Update-TypeData -TypeName 'Silentwrap.InstallerInfo' -DefaultDisplayPropertySet @(
     'FileName', 'InstallerType', 'Confidence', 'ProductName', 'ProductVersion', 'InstallArguments'
+) -Force
+Update-TypeData -TypeName 'Silentwrap.Package' -DefaultDisplayPropertySet @(
+    'AppName', 'AppVersion', 'InstallerType', 'PackagePath', 'InstallCommand'
 ) -Force
 
 Export-ModuleMember -Function @(
     'Get-SWInstallerInfo'
+    'New-SWPackage'
 )

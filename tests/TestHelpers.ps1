@@ -275,3 +275,129 @@ function New-SWTestMsiDatabase {
     }
     return Get-Item -LiteralPath $Path
 }
+
+function New-SWTestPsadtTemplate {
+    <#
+    .SYNOPSIS
+    Writes a small stand-in for a PSADT v4 package folder.
+
+    .DESCRIPTION
+    Written for these tests, not copied from PSADT. It has only what
+    Silentwrap edits: the $adtSession hashtable, the three deployment
+    functions with their task comments, a sample end-of-install prompt and a
+    signature block. Unit tests use it so they run without PSADT; the
+    integration tests use the real template.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [string]$Destination,
+
+        [Parameter(Mandatory)]
+        [string]$Name,
+
+        [switch]$WithoutRepairAnchor
+    )
+
+    $repairAnchor = '## <Perform Repair tasks here>'
+    if ($WithoutRepairAnchor) {
+        $repairAnchor = '## (no task comment here)'
+    }
+
+    $lines = @(
+        '[CmdletBinding()]'
+        'param([string]$DeploymentType, [string]$DeployMode)'
+        ''
+        '$adtSession = @{'
+        "    AppVendor = ''"
+        "    AppName = ''"
+        "    AppVersion = ''"
+        "    AppArch = ''"
+        "    AppScriptVersion = '1.0.0'"
+        "    AppScriptDate = '2000-12-31'"
+        "    AppScriptAuthor = '<author name>'"
+        '    DeployAppScriptFriendlyName = $MyInvocation.MyCommand.Name'
+        '}'
+        ''
+        'function Install-ADTDeployment'
+        '{'
+        '    ## <Perform Pre-Installation tasks here>'
+        ''
+        '    ## <Perform Installation tasks here>'
+        ''
+        '    if (!$adtSession.UseDefaultMsi)'
+        '    {'
+        "        Show-ADTInstallationPrompt -Message 'You can customize text to appear at the end of an install.'"
+        '    }'
+        '}'
+        ''
+        'function Uninstall-ADTDeployment'
+        '{'
+        '    ## <Perform Uninstallation tasks here>'
+        '}'
+        ''
+        'function Repair-ADTDeployment'
+        '{'
+        "    $repairAnchor"
+        '}'
+        ''
+        '# SIG # Begin signature block'
+        '# MIIFakeSignatureLine'
+        '# SIG # End signature block'
+    )
+
+    $path = Join-Path -Path $Destination -ChildPath $Name
+    New-Item -ItemType Directory -Path (Join-Path $path 'Files') -Force | Out-Null
+    New-Item -ItemType Directory -Path (Join-Path $path 'SupportFiles') -Force | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $path 'Files/Add Setup Files Here.txt'), '')
+    [System.IO.File]::WriteAllText((Join-Path $path 'Invoke-AppDeployToolkit.ps1'), ($lines -join "`r`n") + "`r`n", (New-Object System.Text.UTF8Encoding $true))
+    return $path
+}
+
+function Get-SWTestSessionValue {
+    <#
+    .SYNOPSIS
+    Reads the constant values of the $adtSession hashtable in a script.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [string]$ScriptText
+    )
+
+    $ast = [System.Management.Automation.Language.Parser]::ParseInput($ScriptText, [ref]$null, [ref]$null)
+    $assignment = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$adtSession' }, $false)
+    $values = @{}
+    foreach ($pair in $assignment.Right.Expression.KeyValuePairs) {
+        try {
+            $values[$pair.Item1.Value] = $pair.Item2.PipelineElements[0].Expression.SafeGetValue()
+        }
+        catch {
+            $values[$pair.Item1.Value] = '<not a constant>'
+        }
+    }
+    return $values
+}
+
+function Get-SWTestCommandCall {
+    <#
+    .SYNOPSIS
+    Lists the commands called inside a function of a script, with their arguments as text.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [string]$ScriptText,
+
+        [string]$FunctionName
+    )
+
+    $ast = [System.Management.Automation.Language.Parser]::ParseInput($ScriptText, [ref]$null, [ref]$null)
+    $scope = $ast
+    if ($FunctionName) {
+        $scope = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $FunctionName }, $true)
+    }
+    return @($scope.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true) | ForEach-Object {
+            [pscustomobject]@{ Name = $_.GetCommandName(); Text = $_.Extent.Text; Ast = $_ }
+        })
+}

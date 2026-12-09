@@ -150,10 +150,18 @@ Each phase ends with passing tests on GitHub Actions and a short review before t
 | Phase | Builds | Done when |
 |---|---|---|
 | 1 (built) | Module skeleton, `InstallerRules.psd1`, `Get-SWInstallerInfo`, CI | Detection works for all five types. Unit tests use small test files generated during the test run. A separate CI job downloads a few real installers (pinned URLs and hashes, not committed) and checks they are detected correctly. CI runs on Windows PowerShell 5.1 and PowerShell 7, plus PSScriptAnalyzer. |
-| 2 | `New-SWPackage` (PSADT v4) | Generated packages pass PSScriptAnalyzer and load PSADT without errors. |
+| 2 (built) | `New-SWPackage` (PSADT v4) | Generated packages pass PSScriptAnalyzer and load PSADT without errors. |
 | 3 | `Test-SWPackage` with the Sandbox and Local test hosts | The `.wsb` and harness are covered by unit tests; CI proves a real MSI and a real `.exe` end to end with the Local host; one manual Sandbox run on a Windows PC. |
 | 4 | `New-SWIntuneWin`, `Export-SWReport` | Pinned download, hash and signature checks tested (including a tampered file being refused). Report and `intune.json` match the test result. |
 | 5 | `Invoke-Silentwrap`, docs, v0.1.0 | The README walk-through works from a clean Windows PC. |
+
+### Notes from building Phase 2
+
+- The script is filled in with the PowerShell parser, not text search: only the `$adtSession` values and the three `## <Perform ... tasks here>` places change. If the PSADT template changes shape, Silentwrap stops with an error instead of writing a broken script.
+- MSI installs use PSADT's own silent MSI switches (`REBOOT=ReallySuppress /QN` in its config) and add `ALLUSERS=1` when the MSI may install per user. Uninstall uses the ProductCode.
+- EXE uninstall finds the app by its exact name in Add or Remove Programs. Until Phase 3 confirms that name in the Sandbox, it comes from the installer's version info.
+- Values read from an installer are untrusted. They are always written as single-quoted string literals, with every kind of quote doubled and control characters removed. Tests check that hostile names stay text.
+- PSADT's template is signed. Silentwrap removes the signature block from the edited script, because it would no longer be valid, and says so in the result.
 
 ## Testing and CI
 

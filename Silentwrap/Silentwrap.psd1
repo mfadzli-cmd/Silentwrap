@@ -10,6 +10,7 @@
 
     FunctionsToExport    = @(
         'Get-SWInstallerInfo'
+        'New-SWPackage'
     )
     CmdletsToExport      = @()
     VariablesToExport    = @()
