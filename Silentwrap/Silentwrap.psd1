@@ -12,6 +12,8 @@
         'Get-SWInstallerInfo'
         'New-SWPackage'
         'Test-SWPackage'
+        'New-SWIntuneWin'
+        'Export-SWReport'
     )
     CmdletsToExport      = @()
     VariablesToExport    = @()

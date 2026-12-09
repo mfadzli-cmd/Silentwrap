@@ -152,7 +152,7 @@ Each phase ends with passing tests on GitHub Actions and a short review before t
 | 1 (built) | Module skeleton, `InstallerRules.psd1`, `Get-SWInstallerInfo`, CI | Detection works for all five types. Unit tests use small test files generated during the test run. A separate CI job downloads a few real installers (pinned URLs and hashes, not committed) and checks they are detected correctly. CI runs on Windows PowerShell 5.1 and PowerShell 7, plus PSScriptAnalyzer. |
 | 2 (built) | `New-SWPackage` (PSADT v4) | Generated packages pass PSScriptAnalyzer and load PSADT without errors. |
 | 3 (built; Sandbox run on a PC pending) | `Test-SWPackage` with the Sandbox and Local test hosts | The `.wsb` and harness are covered by unit tests; CI proves a real MSI and a real `.exe` end to end with the Local host; one manual Sandbox run on a Windows PC. |
-| 4 | `New-SWIntuneWin`, `Export-SWReport` | Pinned download, hash and signature checks tested (including a tampered file being refused). Report and `intune.json` match the test result. |
+| 4 (built) | `New-SWIntuneWin`, `Export-SWReport` | Pinned download, hash and signature checks tested (including a tampered file being refused). Report and `intune.json` match the test result. |
 | 5 | `Invoke-Silentwrap`, docs, v0.1.0 | The README walk-through works from a clean Windows PC. |
 
 ### Notes from building Phase 2
@@ -170,6 +170,13 @@ Each phase ends with passing tests on GitHub Actions and a short review before t
 - When an EXE registers under another name than expected, the `-Name` in the script is corrected with the parser and the whole test runs again. On the Local host the leftover app is first removed with the corrected script, so the second run starts clean.
 - The harness always writes `result.json`, even when it fails, and refuses to test when the app is already installed, because that would prove nothing.
 - The Local test host runs only with `SILENTWRAP_DISPOSABLE_MACHINE=1` and as an administrator. The generic `CI` variable is not enough, because self-hosted runners are not disposable.
+
+### Notes from building Phase 4
+
+- IntuneWinAppUtil 1.8.7 is pinned by tag, commit and SHA256. Microsoft keeps the `.exe` in the repository rather than as a release asset, so it is downloaded from the commit, which cannot move. Its hash and Authenticode signature (valid, organisation "Microsoft Corporation") are checked before every use, not only after download.
+- `Test-SWPackage` saves a hash of the Package folder. `New-SWIntuneWin` refuses to build when the last test failed or the folder has changed since, so the `.intunewin` is always the package that was proven.
+- `intune.json` uses the property names of Microsoft Graph's `win32LobApp`, so a later upload step can send it as it is. Architecture is `x64` only, because the test ran on 64-bit Windows; the minimum OS is left to the admin.
+- `report.md` is written for every package, passed or failed, for change requests. Values from the installer are escaped (backslash escapes in text, no backticks in code spans).
 
 ## Testing and CI
 

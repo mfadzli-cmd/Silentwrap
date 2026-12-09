@@ -172,7 +172,6 @@ function Test-SWPackage {
                     -UninstallDisplayName $observedName
                 $metadata.App.UninstallDisplayName = $observedName
                 $metadata.Deployment.Uninstall = $blocks.Uninstall
-                $metadata.Warnings = @($metadata.Warnings | Where-Object { $_ -notmatch 'is not confirmed until the Sandbox test' })
 
                 $observedRule = Get-SWPropertyValue $first 'DetectionRule'
                 if ($TestHost -eq 'Local' -and (Get-SWPropertyValue $first 'DetectedAfterUninstall') -ne $false) {
@@ -202,11 +201,19 @@ function Test-SWPackage {
             ObservedApp   = Get-SWPropertyValue $final 'ObservedApp'
             Failures      = $failures
             Runs          = @($runs | ForEach-Object { [ordered]@{ Mode = $_.Mode; Passed = $_.Passed; RunPath = $_.RunPath } })
+            # New-SWIntuneWin compares this, so only the package that was tested gets built.
+            PackageHash   = Get-SWFolderHash -Path (Join-Path -Path $root -ChildPath 'Package')
         }
         $history = @(Get-SWPropertyValue $metadata 'Tests') + @($testRecord) | Where-Object { $null -ne $_ }
         $metadata | Add-Member -NotePropertyName 'Tests' -NotePropertyValue @($history) -Force
         if ($passed) {
             $metadata | Add-Member -NotePropertyName 'DetectionRule' -NotePropertyValue $testRecord.DetectionRule -Force
+            # The test has confirmed the uninstall name, so the warning about it no longer applies.
+            $metadata.Warnings = @($metadata.Warnings | Where-Object { $_ -notmatch 'is not confirmed until the Sandbox test' })
+        }
+        else {
+            # A failed test replaces any earlier proof: the package is not proven any more.
+            $metadata.PSObject.Properties.Remove('DetectionRule')
         }
         [System.IO.File]::WriteAllText($metadataPath, ($metadata | ConvertTo-Json -Depth 10), (New-Object -TypeName System.Text.UTF8Encoding -ArgumentList $false))
 

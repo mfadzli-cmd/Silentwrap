@@ -109,6 +109,9 @@ jobs:
             TestResults/
             ${{ runner.temp }}/silentwrap-e2e/*/Tests/
             ${{ runner.temp }}/silentwrap-e2e/*/silentwrap.json
+            ${{ runner.temp }}/silentwrap-e2e/*/report.md
+            ${{ runner.temp }}/silentwrap-e2e/*/intune.json
+            ${{ runner.temp }}/silentwrap-e2e/*/Output/IntuneWinAppUtil.log
           if-no-files-found: ignore
 
   analyze:

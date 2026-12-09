@@ -401,3 +401,45 @@ function Get-SWTestCommandCall {
             [pscustomobject]@{ Name = $_.GetCommandName(); Text = $_.Extent.Text; Ast = $_ }
         })
 }
+
+function New-SWTestRunResult {
+    <#
+    .SYNOPSIS
+    Returns an object shaped like the harness's result.json, for mocked test runs.
+    #>
+    [CmdletBinding()]
+    param(
+        [string]$Mode = 'Test',
+        [bool]$Passed = $true,
+        [string]$ObservedName,
+        $DetectedAfterUninstall = $false,
+        $Rule = $null,
+        [string[]]$Failures = @(),
+        [string]$RunPath = (Join-Path ([System.IO.Path]::GetTempPath()) ('silentwrap-run-' + [guid]::NewGuid().ToString('N')))
+    )
+
+    $observed = $null
+    if ($ObservedName) {
+        $observed = [pscustomobject]@{ KeyName = $ObservedName; DisplayName = $ObservedName; DisplayVersion = '1.0'; Hive = 'HKLM'; View = '64' }
+        if (-not $Rule) {
+            $Rule = [pscustomobject]@{ Type = 'Registry'; Hive = 'HKEY_LOCAL_MACHINE'; KeyPath = "SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\$ObservedName"; Check32BitOn64System = $false; ValueName = 'DisplayVersion'; Operator = 'VersionGreaterThanOrEqual'; Value = '1.0' }
+        }
+    }
+    [pscustomobject]@{
+        Mode                   = $Mode
+        Passed                 = $Passed
+        Install                = [pscustomobject]@{ Command = 'Invoke-AppDeployToolkit.exe -DeploymentType Install -DeployMode Silent'; ExitCode = 0; Outcome = 'Success'; DurationSeconds = 12.5 }
+        Uninstall              = [pscustomobject]@{ Command = 'Invoke-AppDeployToolkit.exe -DeploymentType Uninstall -DeployMode Silent'; ExitCode = 0; Outcome = 'Success'; DurationSeconds = 4.1 }
+        DetectionRule          = $Rule
+        DetectedAfterInstall   = $true
+        DetectedAfterUninstall = $DetectedAfterUninstall
+        ObservedApp            = $observed
+        Leftovers              = @()
+        Failures               = $Failures
+        OSVersion              = 'Microsoft Windows NT 10.0.26100.0'
+        PowerShellVersion      = '5.1.26100.1'
+        IsElevated             = $true
+        RunPath                = $RunPath
+        TestHost               = 'Sandbox'
+    }
+}

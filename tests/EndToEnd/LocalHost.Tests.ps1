@@ -35,6 +35,11 @@ Describe 'Proving real installers on a disposable machine' -Tag 'EndToEnd' {
             $path = Get-TestInstaller -Installer @{ Url = $Url; Sha256 = $Sha256 }
             $package = New-SWPackage -Path $path -OutputPath $output -Force
             $result = Test-SWPackage -PackageRoot $package.Path -TestHost Local -TimeoutMinutes 15 -Verbose
+            $intuneWin = $null
+            if ($result.Passed) {
+                $intuneWin = New-SWIntuneWin -PackageRoot $package.Path
+            }
+            $report = Export-SWReport -PackageRoot $package.Path -WarningAction SilentlyContinue
         }
 
         It 'passes the whole test' {
@@ -61,6 +66,39 @@ Describe 'Proving real installers on a disposable machine' -Tag 'EndToEnd' {
 
         It 'leaves no entries in Add or Remove Programs' {
             @($result.Leftovers | Where-Object { $_ }) | ForEach-Object { $_.DisplayName } | Should -BeNullOrEmpty
+        }
+
+        It 'builds a .intunewin with Invoke-AppDeployToolkit.exe as the setup file' {
+            Test-Path -LiteralPath $intuneWin.IntuneWinPath | Should -BeTrue
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            $zip = [System.IO.Compression.ZipFile]::OpenRead($intuneWin.IntuneWinPath)
+            try {
+                $entry = $zip.Entries | Where-Object { $_.FullName -eq 'IntuneWinPackage/Metadata/Detection.xml' }
+                $entry | Should -Not -BeNullOrEmpty
+                $reader = New-Object System.IO.StreamReader($entry.Open())
+                try {
+                    $detection = [xml]$reader.ReadToEnd()
+                }
+                finally {
+                    $reader.Dispose()
+                }
+                $detection.ApplicationInfo.SetupFile | Should -Be 'Invoke-AppDeployToolkit.exe'
+            }
+            finally {
+                $zip.Dispose()
+            }
+        }
+
+        It 'writes a passed report and the Intune settings' {
+            $report.Passed | Should -BeTrue
+            Get-Content -LiteralPath $report.ReportPath -Raw | Should -Match '\*\*Result: Passed\.\*\* Tested on a disposable machine'
+            $intune = Get-Content -LiteralPath $report.IntuneJsonPath -Raw | ConvertFrom-Json
+            $intune.win32LobApp.fileName | Should -Be (Split-Path $intuneWin.IntuneWinPath -Leaf)
+            $expected = '#microsoft.graph.win32LobAppRegistryRule'
+            if ($ExpectedType -eq 'Msi') {
+                $expected = '#microsoft.graph.win32LobAppProductCodeRule'
+            }
+            @($intune.win32LobApp.rules)[0].'@odata.type' | Should -Be $expected
         }
 
         It 'prints the result for the CI log' {

@@ -17,39 +17,6 @@ BeforeAll {
         $output = Join-Path $fixtures ('out-' + [guid]::NewGuid().ToString('N'))
         return New-SWPackage -InstallerInfo $info -OutputPath $output
     }
-
-    # A result shaped like the harness's result.json.
-    function New-RunResult {
-        param(
-            [string]$Mode = 'Test',
-            [bool]$Passed = $true,
-            [string]$ObservedName,
-            $DetectedAfterUninstall = $false,
-            $Rule = $null,
-            [string[]]$Failures = @()
-        )
-        $observed = $null
-        if ($ObservedName) {
-            $observed = [pscustomobject]@{ KeyName = $ObservedName; DisplayName = $ObservedName; DisplayVersion = '1.0'; Hive = 'HKLM'; View = '64' }
-            if (-not $Rule) {
-                $Rule = [pscustomobject]@{ Type = 'Registry'; KeyPath = "SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\$ObservedName"; Check32BitOn64System = $false; ValueName = 'DisplayVersion'; Operator = 'VersionGreaterThanOrEqual'; Value = '1.0' }
-            }
-        }
-        [pscustomobject]@{
-            Mode                   = $Mode
-            Passed                 = $Passed
-            Install                = [pscustomobject]@{ ExitCode = 0; Outcome = 'Success'; DurationSeconds = 12.5 }
-            Uninstall              = [pscustomobject]@{ ExitCode = 0; Outcome = 'Success'; DurationSeconds = 4.1 }
-            DetectionRule          = $Rule
-            DetectedAfterInstall   = $true
-            DetectedAfterUninstall = $DetectedAfterUninstall
-            ObservedApp            = $observed
-            Leftovers              = @()
-            Failures               = $Failures
-            RunPath                = Join-Path $fixtures ('run-' + [guid]::NewGuid().ToString('N'))
-            TestHost               = 'Sandbox'
-        }
-    }
 }
 
 AfterAll {
@@ -111,7 +78,7 @@ Describe 'Test-SWPackage' {
     Context 'An MSI package' {
         It 'checks the ProductCode and saves the proven rule' {
             Mock -ModuleName Silentwrap Invoke-SWTestRun {
-                New-RunResult -Rule ([pscustomobject]@{ Type = 'MsiProductCode'; ProductCode = '{11111111-2222-3333-4444-555555555555}' })
+                New-SWTestRunResult -Rule ([pscustomobject]@{ Type = 'MsiProductCode'; ProductCode = '{11111111-2222-3333-4444-555555555555}' })
             }
             $package = New-TestPackage -Kind Msi -Set @{ ProductName = 'Contoso App'; ProductVersion = '1.0'; ProductCode = '{11111111-2222-3333-4444-555555555555}' }
 
@@ -130,7 +97,7 @@ Describe 'Test-SWPackage' {
         }
 
         It 'does not save a rule when the test fails' {
-            Mock -ModuleName Silentwrap Invoke-SWTestRun { New-RunResult -Passed $false -Failures @('Install ended with exit code 1603 (Failed).') }
+            Mock -ModuleName Silentwrap Invoke-SWTestRun { New-SWTestRunResult -Passed $false -Failures @('Install ended with exit code 1603 (Failed).') }
             $package = New-TestPackage -Kind Msi -Set @{ ProductVersion = '1.0'; ProductCode = '{11111111-2222-3333-4444-555555555555}' }
 
             $result = $package | Test-SWPackage
@@ -145,7 +112,7 @@ Describe 'Test-SWPackage' {
 
     Context 'An EXE package' {
         It 'runs once when the app registers under the expected name' {
-            Mock -ModuleName Silentwrap Invoke-SWTestRun { New-RunResult -ObservedName 'Contoso Editor' }
+            Mock -ModuleName Silentwrap Invoke-SWTestRun { New-SWTestRunResult -ObservedName 'Contoso Editor' }
             $package = New-TestPackage -Kind Nsis -Set @{ ProductName = 'Contoso Editor'; ProductVersion = '1.0' }
 
             $result = $package | Test-SWPackage
@@ -153,15 +120,17 @@ Describe 'Test-SWPackage' {
             $result.Passed | Should -BeTrue
             $result.Retested | Should -BeFalse
             $result.DetectionRule.KeyPath | Should -Match 'Uninstall\\Contoso Editor$'
+            $metadata = Get-Content -LiteralPath (Join-Path $package.Path 'silentwrap.json') -Raw | ConvertFrom-Json
+            ($metadata.Warnings -join "`n") | Should -Not -Match 'not confirmed until the Sandbox test'
             Should -Invoke -ModuleName Silentwrap Invoke-SWTestRun -Times 1 -Exactly -ParameterFilter { $null -eq $DetectionRule -and $ExpectedDisplayName -eq 'Contoso Editor' }
         }
 
         It 'corrects the uninstall name and tests again when the app registers under another name' {
             Mock -ModuleName Silentwrap Invoke-SWTestRun -ParameterFilter { $null -eq $DetectionRule } {
-                New-RunResult -Passed $false -ObservedName 'Contoso Editor (64-bit)' -DetectedAfterUninstall $true -Failures @('The detection rule still finds the app after uninstall.')
+                New-SWTestRunResult -Passed $false -ObservedName 'Contoso Editor (64-bit)' -DetectedAfterUninstall $true -Failures @('The detection rule still finds the app after uninstall.')
             }
             Mock -ModuleName Silentwrap Invoke-SWTestRun -ParameterFilter { $null -ne $DetectionRule } {
-                New-RunResult -ObservedName 'Contoso Editor (64-bit)'
+                New-SWTestRunResult -ObservedName 'Contoso Editor (64-bit)'
             }
             $package = New-TestPackage -Kind Nsis -Set @{ ProductName = 'Contoso Editor'; ProductVersion = '1.0' }
 
@@ -187,10 +156,10 @@ Describe 'Test-SWPackage' {
         It 'on the Local host, removes the leftover app before testing again' {
             $env:SILENTWRAP_DISPOSABLE_MACHINE = '1'
             Mock -ModuleName Silentwrap Invoke-SWTestRun -ParameterFilter { $Mode -eq 'Test' -and $null -eq $DetectionRule } {
-                New-RunResult -Passed $false -ObservedName 'Contoso Editor (64-bit)' -DetectedAfterUninstall $true
+                New-SWTestRunResult -Passed $false -ObservedName 'Contoso Editor (64-bit)' -DetectedAfterUninstall $true
             }
-            Mock -ModuleName Silentwrap Invoke-SWTestRun -ParameterFilter { $Mode -eq 'Uninstall' } { New-RunResult -Mode Uninstall -ObservedName 'Contoso Editor (64-bit)' }
-            Mock -ModuleName Silentwrap Invoke-SWTestRun -ParameterFilter { $Mode -eq 'Test' -and $null -ne $DetectionRule } { New-RunResult -ObservedName 'Contoso Editor (64-bit)' }
+            Mock -ModuleName Silentwrap Invoke-SWTestRun -ParameterFilter { $Mode -eq 'Uninstall' } { New-SWTestRunResult -Mode Uninstall -ObservedName 'Contoso Editor (64-bit)' }
+            Mock -ModuleName Silentwrap Invoke-SWTestRun -ParameterFilter { $Mode -eq 'Test' -and $null -ne $DetectionRule } { New-SWTestRunResult -ObservedName 'Contoso Editor (64-bit)' }
             $package = New-TestPackage -Kind Nsis -Set @{ ProductName = 'Contoso Editor'; ProductVersion = '1.0' }
 
             $result = $package | Test-SWPackage -TestHost Local
@@ -201,7 +170,7 @@ Describe 'Test-SWPackage' {
         }
 
         It 'with -NoRetest, fails and names the registered app' {
-            Mock -ModuleName Silentwrap Invoke-SWTestRun { New-RunResult -ObservedName 'Contoso Editor (64-bit)' }
+            Mock -ModuleName Silentwrap Invoke-SWTestRun { New-SWTestRunResult -ObservedName 'Contoso Editor (64-bit)' }
             $package = New-TestPackage -Kind Nsis -Set @{ ProductName = 'Contoso Editor'; ProductVersion = '1.0' }
 
             $result = $package | Test-SWPackage -NoRetest

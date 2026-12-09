@@ -26,6 +26,12 @@ Update-TypeData -TypeName 'Silentwrap.InstallerInfo' -DefaultDisplayPropertySet 
 Update-TypeData -TypeName 'Silentwrap.TestResult' -DefaultDisplayPropertySet @(
     'AppName', 'Passed', 'TestHost', 'InstallOutcome', 'DetectedAfterInstall', 'UninstallOutcome', 'DetectedAfterUninstall', 'Failures'
 ) -Force
+Update-TypeData -TypeName 'Silentwrap.IntuneWin' -DefaultDisplayPropertySet @(
+    'IntuneWinPath', 'FileSize', 'Sha256'
+) -Force
+Update-TypeData -TypeName 'Silentwrap.Report' -DefaultDisplayPropertySet @(
+    'Passed', 'ReportPath', 'IntuneJsonPath'
+) -Force
 Update-TypeData -TypeName 'Silentwrap.Package' -DefaultDisplayPropertySet @(
     'AppName', 'AppVersion', 'InstallerType', 'PackagePath', 'InstallCommand'
 ) -Force
@@ -34,4 +40,6 @@ Export-ModuleMember -Function @(
     'Get-SWInstallerInfo'
     'New-SWPackage'
     'Test-SWPackage'
+    'New-SWIntuneWin'
+    'Export-SWReport'
 )

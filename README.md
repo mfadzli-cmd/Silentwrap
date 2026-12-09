@@ -4,7 +4,7 @@
 
 Silentwrap turns a Windows installer (`.msi` or `.exe`) into an Intune Win32 app package that has already been tested. It works out the silent install and uninstall commands, runs them in Windows Sandbox, checks that the app is detected after install and gone after uninstall, and only then builds the `.intunewin` package, the Intune fields and a test report.
 
-> **Status:** early work in progress. Nothing here is ready to use yet. Phases 1 to 3 of 5 (detection, PSADT package generation, testing) are built; see [the plan](docs/PLAN.md).
+> **Status:** early work in progress. Nothing here is ready to use yet. Phases 1 to 4 of 5 (detection, PSADT package generation, testing, `.intunewin` and report) are built; see [the plan](docs/PLAN.md).
 
 ## How it works
 
@@ -38,10 +38,13 @@ Silentwrap is a PowerShell module for Windows PowerShell 5.1 and PowerShell 7.
 ```powershell
 Import-Module ./Silentwrap/Silentwrap.psd1
 Get-SWInstallerInfo -Path .\setup.exe
-New-SWPackage -Path .\setup.exe -OutputPath C:\Packages | Test-SWPackage
+$package = New-SWPackage -Path .\setup.exe -OutputPath C:\Packages
+$package | Test-SWPackage            # prove it in Windows Sandbox
+$package | New-SWIntuneWin           # only builds a package that passed
+$package | Export-SWReport           # report.md and intune.json
 ```
 
-`New-SWPackage` and `Test-SWPackage` need Windows. `Test-SWPackage` needs the Windows Sandbox optional feature (Windows 10 or 11 Pro, Enterprise or Education). The first time `New-SWPackage` runs, it saves the pinned PSAppDeployToolkit version from the PowerShell Gallery to `%LOCALAPPDATA%\Silentwrap`.
+`New-SWPackage` and `Test-SWPackage` need Windows. `Test-SWPackage` needs the Windows Sandbox optional feature (Windows 10 or 11 Pro, Enterprise or Education). The first time `New-SWPackage` runs, it saves the pinned PSAppDeployToolkit version from the PowerShell Gallery to `%LOCALAPPDATA%\Silentwrap`. The first time `New-SWIntuneWin` runs, it downloads the pinned `IntuneWinAppUtil.exe` from [Microsoft's repository](https://github.com/microsoft/Microsoft-Win32-Content-Prep-Tool) to the same place, and checks its SHA256 and Microsoft signature before every use. IntuneWinAppUtil is Microsoft software under Microsoft's own license terms; it is not part of Silentwrap.
 
 Run the tests and the script analyzer:
 
