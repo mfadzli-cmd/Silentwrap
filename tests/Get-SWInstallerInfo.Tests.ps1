@@ -281,10 +281,19 @@ Describe 'Get-SWInstallerInfo' {
             "$($problems[0])" | Should -Match 'is a folder'
         }
 
-        It 'records no errors for a valid installer' -ForEach @(
+        It 'records no errors for a valid MSI' -Tag 'Windows' -Skip:(-not $onWindows) {
+            $path = Join-Path $fixtures 'no-errors.msi'
+            New-SWTestMsiDatabase -Path $path -Property @{ ProductCode = '{D1B2C3D4-0000-1111-2222-333344445555}'; ALLUSERS = '1' } | Out-Null
+
+            Get-SWInstallerInfo -Path $path -ErrorVariable problems | Out-Null
+
+            $details = ($problems | ForEach-Object { '[{0}] {1}' -f $_.GetType().Name, $_ }) -join ' | '
+            $problems.Count | Should -Be 0 -Because "no errors are expected. Errors: $details"
+        }
+
+        It 'records no errors for a valid <Kind> installer' -ForEach @(
             @{ Kind = 'Nsis' }
             @{ Kind = 'WixBurn' }
-            @{ Kind = 'Msi' }
         ) {
             # Guards against internal exceptions leaking into -ErrorVariable, which
             # Select-Object -First does in Windows PowerShell 5.1.
