@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `Show-Silentwrap` opens a WPF window for the whole flow: choose or drop an installer, review the detected type, evidence and switches (and change them), package and test with a live log and progress, then open the package folder or report, or copy the Intune settings. Runs happen in a background runspace, so the window stays responsive, and Cancel stops the run and closes Windows Sandbox. A History tab lists the packages in the output folder. It remembers the output folder and test options in `settings.json`, which never holds secrets. `Start-Silentwrap.cmd` opens it with a double-click.
+
+### Fixed
+
+- Stopping a run with the Local test host now ends the test process too, as it already did for Windows Sandbox.
+
 ## 0.1.0 (not yet tagged)
 
 The first complete version: installer to tested Intune package.

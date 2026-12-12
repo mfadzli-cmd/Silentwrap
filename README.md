@@ -86,6 +86,17 @@ $result.IntuneApp | Format-List displayName, displayVersion, installCommandLine,
 
 Run `Get-Help <command> -Full` for every option.
 
+### Prefer a window?
+
+`Show-Silentwrap` opens a window that does the same five steps without typing commands. Drop an installer on it, review what Silentwrap found and change the switches if you need to, then click **Package and test**. The window shows each step and the log while the Sandbox test runs, then opens the package folder or the report, or copies the Intune settings. The History tab lists the packages already in your output folder.
+
+```powershell
+Import-Module .\Silentwrap\Silentwrap.psd1
+Show-Silentwrap
+```
+
+You can also double-click `Start-Silentwrap.cmd` in the repository folder. It works in Windows PowerShell 5.1 and PowerShell 7, and needs no AI or account.
+
 ### An installer Silentwrap doesn't recognise
 
 Silentwrap never guesses switches. When it can't identify an installer, it stops after step 1. If the vendor documents silent switches (look for a "silent install", "unattended" or "deployment" guide), give them yourself and Silentwrap proves them in the Sandbox like any other:
@@ -218,7 +229,7 @@ Start with `Test-SWPrerequisite`. It checks the Windows edition, virtualization,
 
 In the order planned in [docs/PLAN.md](docs/PLAN.md):
 
-1. a WPF GUI that calls the same commands
+1. ~~a WPF GUI that calls the same commands~~ (`Show-Silentwrap`, see [Prefer a window?](#prefer-a-window))
 2. optional AI suggestions for unknown installers, with your own API key, always proven by the same test
 3. recipes, so next month's version of an app can be packaged in one step
 4. the `wsb.exe` test host for Windows 11 24H2 and later

@@ -49,5 +49,6 @@ Export-ModuleMember -Function @(
     'New-SWIntuneWin'
     'Export-SWReport'
     'Invoke-Silentwrap'
+    'Show-Silentwrap'
     'Test-SWPrerequisite'
 )

@@ -15,6 +15,7 @@
         'New-SWIntuneWin'
         'Export-SWReport'
         'Invoke-Silentwrap'
+        'Show-Silentwrap'
         'Test-SWPrerequisite'
     )
     CmdletsToExport      = @()

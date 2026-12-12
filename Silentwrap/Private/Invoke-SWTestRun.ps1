@@ -397,9 +397,14 @@ function Invoke-SWTestRun {
         $arguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"{0}"' -f (Join-Path $harnessPath 'Invoke-SWHarness.ps1')), '-ConfigPath', ('"{0}"' -f $configPath), '-Mode', $Mode)
         $process = Start-Process -FilePath $powershell -ArgumentList $arguments -PassThru -WindowStyle Hidden
         $isRunning = { -not $process.HasExited }
-        $state = Wait-SWTestResult -ResultsPath $resultsPath -TimeoutSeconds $waitSeconds -IsRunning $isRunning -PollSeconds $PollSeconds -Activity $activity
-        if (-not $process.HasExited) {
-            & taskkill.exe /PID $process.Id /T /F | Out-Null
+        try {
+            $state = Wait-SWTestResult -ResultsPath $resultsPath -TimeoutSeconds $waitSeconds -IsRunning $isRunning -PollSeconds $PollSeconds -Activity $activity
+        }
+        finally {
+            # Also when the run is stopped (Ctrl+C, or Cancel in the window).
+            if (-not $process.HasExited) {
+                & taskkill.exe /PID $process.Id /T /F | Out-Null
+            }
         }
     }
 
