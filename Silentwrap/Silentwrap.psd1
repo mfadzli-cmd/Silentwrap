@@ -17,6 +17,9 @@
         'Invoke-Silentwrap'
         'Show-Silentwrap'
         'Test-SWPrerequisite'
+        'Get-SWAISuggestion'
+        'Get-SWAIConfiguration'
+        'Set-SWAIConfiguration'
     )
     CmdletsToExport      = @()
     VariablesToExport    = @()

@@ -42,6 +42,13 @@ Update-TypeData -TypeName 'Silentwrap.Prerequisite' -DefaultDisplayPropertySet @
     'Status', 'Check', 'Detail'
 ) -Force
 
+Update-TypeData -TypeName 'Silentwrap.AISuggestion' -DefaultDisplayPropertySet @(
+    'Accepted', 'InstallArguments', 'UninstallArguments', 'Confidence', 'Reasoning', 'Problems', 'ProviderName', 'Model'
+) -Force
+Update-TypeData -TypeName 'Silentwrap.AIConfiguration' -DefaultDisplayPropertySet @(
+    'Enabled', 'ProviderName', 'Model', 'Endpoint', 'WebSearch', 'KeySource', 'Connection'
+) -Force
+
 Export-ModuleMember -Function @(
     'Get-SWInstallerInfo'
     'New-SWPackage'
@@ -51,4 +58,7 @@ Export-ModuleMember -Function @(
     'Invoke-Silentwrap'
     'Show-Silentwrap'
     'Test-SWPrerequisite'
+    'Get-SWAISuggestion'
+    'Get-SWAIConfiguration'
+    'Set-SWAIConfiguration'
 )

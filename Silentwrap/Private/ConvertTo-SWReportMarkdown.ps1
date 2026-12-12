@@ -197,7 +197,11 @@ function ConvertTo-SWReportMarkdown {
 
     & $add '## How the installer was identified'
     & $add
-    if ((Get-SWPropertyValue $Metadata 'Installer.SwitchesSource') -eq 'User') {
+    $switchesSource = Get-SWPropertyValue $Metadata 'Installer.SwitchesSource'
+    if ($switchesSource -eq 'AI') {
+        & $add ('Silentwrap identified the installer as **{0}** with {1} confidence. The switches are **AI-suggested**: `{2}` to install, `{3}` to uninstall. They were researched by {4} ({5}), passed Silentwrap''s safety checks, and the test above is the evidence that they work.' -f (Get-SWPropertyValue $Metadata 'Installer.InstallerType'), (Get-SWPropertyValue $Metadata 'Installer.Confidence'), (& $codeSpan (Get-SWPropertyValue $Metadata 'Installer.InstallArguments')), (& $codeSpan (Get-SWPropertyValue $Metadata 'Installer.UninstallArguments')), (& $md (Get-SWPropertyValue $Metadata 'AISuggestion.Provider')), (& $md (Get-SWPropertyValue $Metadata 'AISuggestion.Model')))
+    }
+    elseif ($switchesSource -eq 'User') {
         & $add ('Silentwrap identified the installer as **{0}** with {1} confidence. The switches were given by the person who made the package, not detected: `{2}` to install, `{3}` to uninstall. The test above is the evidence that they work.' -f (Get-SWPropertyValue $Metadata 'Installer.InstallerType'), (Get-SWPropertyValue $Metadata 'Installer.Confidence'), (& $codeSpan (Get-SWPropertyValue $Metadata 'Installer.InstallArguments')), (& $codeSpan (Get-SWPropertyValue $Metadata 'Installer.UninstallArguments')))
     }
     else {
@@ -211,6 +215,53 @@ function ConvertTo-SWReportMarkdown {
         foreach ($item in $evidence) {
             & $add ('| {0} | {1} | {2} | {3} |' -f (& $md $item.Marker), $item.Confidence, $item.Offset, (& $md $item.Detail))
         }
+        & $add
+    }
+
+    $ai = Get-SWPropertyValue $Metadata 'AISuggestion'
+    if ($ai) {
+        & $add '## AI suggestion'
+        & $add
+        & $add '| | |'
+        & $add '|---|---|'
+        & $add ('| Provider and model | {0}, {1} |' -f (& $md $ai.Provider), (& $md $ai.Model))
+        & $add ('| Asked at (UTC) | {0} |' -f (& $md $ai.RequestedAt))
+        & $add ('| Web search | {0} |' -f $(if ($ai.WebSearch) { 'On' } else { 'Off' }))
+        & $add ('| Installer technology | {0} |' -f (& $md $ai.InstallerTechnology))
+        & $add ('| AI confidence | {0} |' -f (& $md $ai.Confidence))
+        & $add ('| Skill version | {0} |' -f (& $md $ai.SkillVersion))
+        & $add
+        if ($ai.Reasoning) {
+            & $add ('The AI''s reasoning: {0}' -f (& $md $ai.Reasoning))
+            & $add
+        }
+        $aiSources = @(Get-SWPropertyValue $ai 'Sources' | Where-Object { $_ })
+        if ($aiSources.Count -gt 0) {
+            & $add 'Sources it gave or cited:'
+            & $add
+            foreach ($source in $aiSources) {
+                $url = [string](Get-SWPropertyValue $source 'Url')
+                $link = & $codeSpan $url
+                if ($url -match '^https?://[A-Za-z0-9\-._~:/?#\[\]@!$&''()*+,;=%]+$') {
+                    $link = '<{0}>' -f $url
+                }
+                $title = [string](Get-SWPropertyValue $source 'Title')
+                if ($title) {
+                    & $add ('- {0}: {1}' -f (& $md $title), $link)
+                }
+                else {
+                    & $add ('- {0}' -f $link)
+                }
+            }
+            & $add
+        }
+        & $add 'What was sent to the AI provider (facts read from the installer; the installer file itself was not sent):'
+        & $add
+        & $add '```json'
+        foreach ($line in (($ai.SentFacts | ConvertTo-Json -Depth 5) -split "`r?`n")) {
+            & $add ($line -replace '```', "'''")
+        }
+        & $add '```'
         & $add
     }
 

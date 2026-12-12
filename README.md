@@ -111,6 +111,22 @@ The report says that the switches came from you, and the test result is the evid
 
 If you think Silentwrap should recognise the installer, please [open an "installer not recognised" issue](https://github.com/mfadzli-cmd/Silentwrap/issues/new?template=installer-not-recognised.yml).
 
+### Optional: let your own AI research the switches
+
+Silentwrap works fully without AI. If you want help with installers it doesn't recognise, bring your own API key for **Anthropic**, **OpenAI** or **Azure OpenAI** (Azure keeps the traffic in your own tenant):
+
+```powershell
+Set-SWAIConfiguration -Provider Anthropic -ApiKey (Read-Host -AsSecureString -Prompt 'API key')
+Invoke-Silentwrap -Path .\vendor-setup.exe -OutputPath C:\Packages -AIAssist
+```
+
+In the window, the same settings are on the **AI assist (optional)** tab, and the Review step gets an **Ask AI for the switches** button.
+
+- **The AI follows a skill that's kept in this repository.** [`Silentwrap/Data/AI/research-switches.md`](Silentwrap/Data/AI/research-switches.md) tells it to find the vendor's documented switches (on the web, if you allow it), to say when it doesn't know, and to answer in a fixed JSON format with its sources. Improve it with a pull request like any other code.
+- **The AI only suggests.** Its switches must pass [safety checks](Silentwrap/Data/AI/Safety.psd1) and are rejected if they chain commands, start another program, contain a URL or a path outside the package, or force a restart. Then they must pass the same Sandbox test. The report labels them **AI-suggested**, with the provider, model, reasoning and sources.
+- **You see what is sent.** Only facts read from the installer are sent: its file name, size and SHA-256, the product name, version and publisher, and the markers Silentwrap found. The installer file itself and anything about your PC are never sent. `Get-SWAISuggestion -WhatIf` and the window show the facts before anything is sent, and the report records them.
+- **Your key stays yours.** By default it is encrypted by Windows (DPAPI) for your account on this PC, in `%LOCALAPPDATA%\Silentwrap\keys`. You can use a SecretManagement vault (`-Vault`) or an environment variable (`SILENTWRAP_ANTHROPIC_KEY` and so on) instead. The key is never written to settings, logs or reports. You pay your provider for what you use.
+
 ## An example
 
 This is part of a report from the CI run that packaged Notepad++ 8.9.9.1 (NSIS installer):
@@ -200,6 +216,7 @@ If the app registered under a different name than expected (common for `.exe` in
 - **Installer metadata is treated as untrusted.** It is quoted in scripts and escaped in reports, and tests check hostile names.
 - **The installer never runs on your PC.** Only the disposable Sandbox runs it, with networking off unless you pass `-AllowNetwork`.
 - **The `Local` test host is for throwaway machines only.** It installs on the machine itself, so it runs only where `SILENTWRAP_DISPOSABLE_MACHINE=1` is set, and only as an administrator. GitHub's runners use it because they can't run Windows Sandbox.
+- **AI assist is off unless you turn it on, and never trusted.** AI-suggested switches pass safety checks and the Sandbox test before anything is built, and the report shows what was sent to the provider.
 - **The generated script is not signed.** Editing PSADT's signed template invalidates its signature, so Silentwrap removes the signature block and says so. Sign the script if your organisation requires it.
 
 ## Limitations
@@ -230,7 +247,7 @@ Start with `Test-SWPrerequisite`. It checks the Windows edition, virtualization,
 In the order planned in [docs/PLAN.md](docs/PLAN.md):
 
 1. ~~a WPF GUI that calls the same commands~~ (`Show-Silentwrap`, see [Prefer a window?](#prefer-a-window))
-2. optional AI suggestions for unknown installers, with your own API key, always proven by the same test
+2. ~~optional AI suggestions for unknown installers, with your own API key, always proven by the same test~~ (see [Optional: let your own AI research the switches](#optional-let-your-own-ai-research-the-switches)); next, the AI reads a failed test's logs and proposes a fix
 3. recipes, so next month's version of an app can be packaged in one step
 4. the `wsb.exe` test host for Windows 11 24H2 and later
 5. optional upload to Intune through Microsoft Graph

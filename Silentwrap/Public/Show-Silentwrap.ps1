@@ -94,8 +94,11 @@ function Show-Silentwrap {
             Info     = $null
             Task     = $null
             TaskKind = $null
-            Result   = $null
-            Settings = Get-SWSetting
+            Result       = $null
+            Settings     = Get-SWSetting
+            AI           = $null
+            AISuggestion = $null
+            LoadingAI    = $false
         }
     }
     $c = $gui.Controls
@@ -121,6 +124,7 @@ function Show-Silentwrap {
         $c.InstallerPathBox.Text = $Path
     }
     $c.CancelButton.IsEnabled = $false
+    Show-SWGuiAISetting -Gui $gui
     Clear-SWGuiReview -Gui $gui
 
     # Event handlers. They run while ShowDialog (below) runs, so they see $gui.
@@ -177,6 +181,60 @@ function Show-Silentwrap {
                     Start-Process -FilePath $linkEvent.Uri.AbsoluteUri
                 }
                 $linkEvent.Handled = $true
+            }
+        })
+
+    $c.AskAIButton.Add_Click({
+            Invoke-SWGuiAction -Gui $gui -Action { Invoke-SWGuiAskAI -Gui $gui }
+        })
+
+    $c.AIProviderCombo.Add_SelectionChanged({
+            if (-not $gui.State.LoadingAI) {
+                Invoke-SWGuiAction -Gui $gui -Action { Update-SWGuiAIForm -Gui $gui }
+            }
+        })
+    $c.AISaveButton.Add_Click({
+            Invoke-SWGuiAction -Gui $gui -Action { Save-SWGuiAISetting -Gui $gui }
+        })
+    $c.AITestButton.Add_Click({
+            Invoke-SWGuiAction -Gui $gui -Action {
+                if ($gui.State.Task) {
+                    return
+                }
+                Save-SWGuiAISetting -Gui $gui
+                if (-not $gui.State.AI.Enabled) {
+                    return
+                }
+                $gui.Controls.AIStatusText.Text = ('Testing the connection to {0}...' -f $gui.State.AI.ProviderName)
+                $gui.State.TaskKind = 'AITest'
+                $gui.State.Task = Start-SWBackgroundTask -Script 'Get-SWAIConfiguration -TestConnection'
+                Set-SWGuiBusy -Gui $gui -Busy $true
+                $gui.Timer.Start()
+            }
+        })
+    $c.AIRemoveKeyButton.Add_Click({
+            Invoke-SWGuiAction -Gui $gui -Action {
+                $provider = [string]$gui.Controls.AIProviderCombo.SelectedItem.Tag
+                if ($provider -eq 'None') {
+                    return
+                }
+                if (Show-SWGuiMessage -Gui $gui -YesNo -Icon Question -Message 'Delete the saved key for this provider?') {
+                    $settings = Get-SWSetting
+                    $parameters = @{ Provider = $provider; RemoveKey = $true; WebSearch = [bool]$settings.AIWebSearch; ErrorAction = 'Stop' }
+                    if ($settings.AIProvider -eq $provider) {
+                        $parameters.Model = $settings.AIModel
+                        $parameters.Endpoint = $settings.AIEndpoint
+                    }
+                    try {
+                        Set-SWAIConfiguration @parameters | Out-Null
+                        $gui.Controls.AIStatusText.Text = 'The saved key was deleted.'
+                    }
+                    catch {
+                        # Azure OpenAI without an endpoint can't be saved, but the key file is gone.
+                        $gui.Controls.AIStatusText.Text = 'The saved key was deleted.'
+                    }
+                    Show-SWGuiAISetting -Gui $gui
+                }
             }
         })
 

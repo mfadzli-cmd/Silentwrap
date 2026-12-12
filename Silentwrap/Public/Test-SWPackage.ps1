@@ -172,7 +172,7 @@ function Test-SWPackage {
 
                 $blocks = Get-SWDeploymentBlock -InstallerType $installerType -FileName (Get-SWPropertyValue $metadata 'Installer.FileName') `
                     -InstallArguments (Get-SWPropertyValue $metadata 'Installer.InstallArguments') -UninstallArguments (Get-SWPropertyValue $metadata 'Installer.UninstallArguments') `
-                    -UninstallDisplayName $observedName -CustomSwitches:((Get-SWPropertyValue $metadata 'Installer.SwitchesSource') -eq 'User')
+                    -UninstallDisplayName $observedName -CustomSwitches:((Get-SWPropertyValue $metadata 'Installer.SwitchesSource') -in @('User', 'AI'))
                 $metadata.App.UninstallDisplayName = $observedName
                 $metadata.Deployment.Uninstall = $blocks.Uninstall
 

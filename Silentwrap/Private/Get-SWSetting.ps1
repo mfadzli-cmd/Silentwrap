@@ -20,6 +20,12 @@ function Get-SWSetting {
         TestHost       = 'Sandbox'
         TimeoutMinutes = 30
         AllowNetwork   = $false
+        # AI assist is off until a provider is chosen. The key is never kept here.
+        AIProvider     = 'None'
+        AIModel        = ''
+        AIEndpoint     = ''
+        AIWebSearch    = $true
+        AIVault        = ''
     }
 
     $path = Join-Path -Path (Get-SWCachePath) -ChildPath 'settings.json'
@@ -54,8 +60,13 @@ function Get-SWSetting {
                     $settings.TimeoutMinutes = $minutes
                 }
             }
-            'AllowNetwork' {
-                $settings.AllowNetwork = [bool]$property.Value
+            'AIProvider' {
+                if ($property.Value -in @('None', 'Anthropic', 'OpenAI', 'AzureOpenAI')) {
+                    $settings.AIProvider = [string]$property.Value
+                }
+            }
+            { $_ -in @('AllowNetwork', 'AIWebSearch') } {
+                $settings[$name] = [bool]$property.Value
             }
             default {
                 $settings[$name] = [string]$property.Value

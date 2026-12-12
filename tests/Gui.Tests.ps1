@@ -183,6 +183,24 @@ Describe 'ConvertTo-SWGuiRunParameter' {
         $parameters | Should -BeNullOrEmpty
     }
 
+    It 'passes an AI suggestion on when its switches were not changed' {
+        $suggestion = [pscustomobject]@{ InstallArguments = '-q'; UninstallArguments = '' }
+        $parameters = InModuleScope Silentwrap -Parameters @{ Info = $unknown; Suggestion = $suggestion } {
+            ConvertTo-SWGuiRunParameter -InstallerInfo $Info -Form @{ OutputPath = 'C:\Packages'; InstallArguments = '-q'; UninstallArguments = '' } -AISuggestion $Suggestion
+        }
+        $parameters.AISuggestion | Should -Be $suggestion
+        $parameters.ContainsKey('InstallArguments') | Should -BeFalse
+    }
+
+    It 'treats changed AI switches as the person''s own' {
+        $suggestion = [pscustomobject]@{ InstallArguments = '-q'; UninstallArguments = '' }
+        $parameters = InModuleScope Silentwrap -Parameters @{ Info = $unknown; Suggestion = $suggestion } {
+            ConvertTo-SWGuiRunParameter -InstallerInfo $Info -Form @{ OutputPath = 'C:\Packages'; InstallArguments = '-q -norestart'; UninstallArguments = '' } -AISuggestion $Suggestion
+        }
+        $parameters.ContainsKey('AISuggestion') | Should -BeFalse
+        $parameters.InstallArguments | Should -Be '-q -norestart'
+    }
+
     It 'needs an output folder' {
         $parameters = InModuleScope Silentwrap -Parameters @{ Info = $nsis } {
             ConvertTo-SWGuiRunParameter -InstallerInfo $Info -Form @{ OutputPath = '' } -ErrorAction SilentlyContinue
@@ -306,6 +324,7 @@ Describe 'The Silentwrap window' {
         $code = @(
             Get-Content -LiteralPath (Join-Path $PSScriptRoot '../Silentwrap/Public/Show-Silentwrap.ps1') -Raw
             Get-Content -LiteralPath (Join-Path $PSScriptRoot '../Silentwrap/Private/Invoke-SWGuiAction.ps1') -Raw
+            Get-Content -LiteralPath (Join-Path $PSScriptRoot '../Silentwrap/Private/Invoke-SWGuiAI.ps1') -Raw
         ) -join "`n"
         $used = @([regex]::Matches($code, '(?:\$c|Controls)\.([A-Z]\w+)') | ForEach-Object { $_.Groups[1].Value }) +
             @([regex]::Matches($code, "'(\w+(?:Box|Button|Combo|Check))'") | ForEach-Object { $_.Groups[1].Value }) | Sort-Object -Unique

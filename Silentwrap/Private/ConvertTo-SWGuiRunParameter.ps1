@@ -16,6 +16,12 @@ function ConvertTo-SWGuiRunParameter {
     .PARAMETER InstallerInfo
     The result of Get-SWInstallerInfo for the installer.
 
+    .PARAMETER AISuggestion
+    The switches AI assist suggested, if any. When the switch boxes still
+    hold exactly these switches, the suggestion is passed on instead, so the
+    report labels them AI-suggested. When the person changed them, they are
+    the person's own switches.
+
     .PARAMETER Form
     The values in the window: OutputPath, AppName, AppVendor, AppVersion,
     InstallArguments, UninstallArguments, TestHost, TimeoutMinutes,
@@ -28,7 +34,10 @@ function ConvertTo-SWGuiRunParameter {
         [object]$InstallerInfo,
 
         [Parameter(Mandatory)]
-        [System.Collections.IDictionary]$Form
+        [System.Collections.IDictionary]$Form,
+
+        [AllowNull()]
+        [object]$AISuggestion
     )
 
     $read = {
@@ -92,6 +101,14 @@ function ConvertTo-SWGuiRunParameter {
                 $parameters.UninstallArguments = $uninstall
             }
         }
+    }
+
+    if ($null -ne $AISuggestion -and $type -ne 'Msi' -and
+        (& $read 'InstallArguments') -eq ([string]$AISuggestion.InstallArguments).Trim() -and
+        (& $read 'UninstallArguments') -eq ([string]$AISuggestion.UninstallArguments).Trim()) {
+        $parameters.Remove('InstallArguments')
+        $parameters.Remove('UninstallArguments')
+        $parameters.AISuggestion = $AISuggestion
     }
 
     $testHost = & $read 'TestHost'

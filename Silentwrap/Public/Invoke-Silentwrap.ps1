@@ -52,6 +52,18 @@ function Invoke-Silentwrap {
     For .exe installers: silent switches for the app's uninstaller, used
     instead of the detected ones. See New-SWPackage.
 
+    .PARAMETER AIAssist
+    When Silentwrap doesn't recognise the installer and no -InstallArguments
+    are given, asks your AI provider to research the switches (see
+    Get-SWAISuggestion and Set-SWAIConfiguration). The suggestion must pass
+    the safety checks and then the Sandbox test, and the report labels it
+    AI-suggested and shows what was sent. Needs AI assist turned on with
+    your own API key.
+
+    .PARAMETER AISuggestion
+    Switches already suggested by Get-SWAISuggestion for this installer.
+    See New-SWPackage.
+
     .PARAMETER TestHost
     Sandbox (default) or Local. See Test-SWPackage.
 
@@ -79,6 +91,12 @@ function Invoke-Silentwrap {
 
     Packages an installer that Silentwrap does not recognise, with switches
     from the vendor's documentation, and proves them in Windows Sandbox.
+
+    .EXAMPLE
+    Invoke-Silentwrap -Path .\vendor-setup.exe -OutputPath C:\Packages -AIAssist
+
+    Packages an installer that Silentwrap does not recognise, with switches
+    that your AI provider researched, and proves them in Windows Sandbox.
 
     .EXAMPLE
     $result = Invoke-Silentwrap -Path .\setup.exe -OutputPath C:\Packages
@@ -111,6 +129,11 @@ function Invoke-Silentwrap {
 
         [AllowEmptyString()]
         [string]$UninstallArguments,
+
+        [switch]$AIAssist,
+
+        [PSTypeName('Silentwrap.AISuggestion')]
+        [psobject]$AISuggestion,
 
         [ValidateSet('Sandbox', 'Local')]
         [string]$TestHost = 'Sandbox',
@@ -145,14 +168,42 @@ function Invoke-Silentwrap {
     Write-Verbose 'Step 1 of 5: identifying the installer.'
     $info = Get-SWInstallerInfo -Path $Path -ErrorAction Stop
     & $status -NoIndent -Message ('Silentwrap {0}: {1}' -f $MyInvocation.MyCommand.Module.Version, $info.FileName)
+    if ($info.InstallerType -eq 'Unknown' -and -not $InstallArguments -and -not $AISuggestion -and $AIAssist) {
+        $configuration = Get-SWAIConfiguration
+        & $status '[1/5] Identify' ('Not recognised. Asking {0} ({1}) to research the switches (AI assist).' -f $configuration.ProviderName, $configuration.Model) Yellow
+        $AISuggestion = Get-SWAISuggestion -InstallerInfo $info -Confirm:$false -ErrorAction Stop
+        if ($AISuggestion -and $AISuggestion.Accepted) {
+            & $status '' ('AI-suggested switches: {0} ({1} confidence). The test will prove them.' -f $AISuggestion.InstallArguments, $AISuggestion.Confidence)
+        }
+        else {
+            $why = 'AI assist found no usable switches.'
+            if ($AISuggestion) {
+                $why = 'AI assist found no usable switches: ' + (@($AISuggestion.Problems) -join ' ')
+                if ($AISuggestion.Reasoning) {
+                    $why += ' ' + $AISuggestion.Reasoning
+                }
+            }
+            & $status '' $why Yellow
+            Write-Error -Message "$why Give the vendor's switches with -InstallArguments, and the test will prove them." -Category InvalidData -TargetObject $Path
+            return
+        }
+    }
+    if ($AISuggestion -and -not $InstallArguments) {
+        $InstallArguments = $AISuggestion.InstallArguments
+    }
     if ($info.InstallerType -eq 'Unknown' -and -not $InstallArguments) {
         & $status '[1/5] Identify' 'Not recognised. Silentwrap stops here rather than guess silent switches.' Yellow
-        & $status '' 'If the vendor documents silent switches, run again with -InstallArguments (and -UninstallArguments).'
+        & $status '' 'If the vendor documents silent switches, run again with -InstallArguments (and -UninstallArguments), or with -AIAssist to let your AI provider research them.'
         Write-Error -Message "Silentwrap could not recognise '$($info.FileName)', so it stopped: it does not guess silent switches. If the vendor documents them, give them with -InstallArguments and -UninstallArguments, and the test will prove them. $(@($info.Warnings) -join ' ')" -Category InvalidData -TargetObject $Path
         return
     }
 
-    if ($info.InstallerType -eq 'Unknown') {
+    if ($info.InstallerType -eq 'Unknown' -and $AISuggestion) {
+        if (-not $AIAssist) {
+            & $status '[1/5] Identify' 'Not recognised; using the AI-suggested switches.'
+        }
+    }
+    elseif ($info.InstallerType -eq 'Unknown') {
         & $status '[1/5] Identify' 'Not recognised; using the switches you gave.'
     }
     else {
@@ -171,6 +222,13 @@ function Invoke-Silentwrap {
     foreach ($name in @('AppName', 'AppVendor', 'AppVersion', 'InstallArguments', 'UninstallArguments')) {
         if ($PSBoundParameters.ContainsKey($name)) {
             $packageParameters[$name] = $PSBoundParameters[$name]
+        }
+    }
+    if ($AISuggestion) {
+        # New-SWPackage takes the switches from the suggestion and records where they came from.
+        $packageParameters.AISuggestion = $AISuggestion
+        if (-not $PSBoundParameters.ContainsKey('InstallArguments')) {
+            $packageParameters.Remove('InstallArguments')
         }
     }
     $package = New-SWPackage @packageParameters

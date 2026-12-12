@@ -180,6 +180,9 @@ function Clear-SWGuiReview {
     $c.ReviewGroup.IsEnabled = $false
     $c.RunGroup.IsEnabled = $false
     $c.IdentifyStatusText.Text = ''
+    $Gui.State.AISuggestion = $null
+    $c.AISuggestionBanner.Visibility = 'Collapsed'
+    Update-SWGuiAIPanel -Gui $Gui
 }
 
 function Invoke-SWGuiIdentify {
@@ -310,6 +313,7 @@ function Show-SWGuiInstallerInfo {
     }
     $c.EvidenceBox.Text = $lines -join [Environment]::NewLine
     $c.FooterText.Text = 'Review the details, then package and test.'
+    Update-SWGuiAIPanel -Gui $Gui
 }
 
 function Invoke-SWGuiRun {
@@ -344,7 +348,7 @@ function Invoke-SWGuiRun {
         Force              = [bool]$c.ForceCheck.IsChecked
     }
     $problems = $null
-    $parameters = ConvertTo-SWGuiRunParameter -InstallerInfo $info -Form $form -ErrorAction SilentlyContinue -ErrorVariable problems
+    $parameters = ConvertTo-SWGuiRunParameter -InstallerInfo $info -Form $form -AISuggestion $Gui.State.AISuggestion -ErrorAction SilentlyContinue -ErrorVariable problems
     if ($null -eq $parameters) {
         Show-SWGuiMessage -Gui $Gui -Message (@($problems | ForEach-Object { $_.ToString() }) -join [Environment]::NewLine) -Icon Warning
         return
@@ -435,6 +439,28 @@ function Receive-SWGuiTask {
     $kind = $Gui.State.TaskKind
     $Gui.State.TaskKind = $null
 
+    if ($kind -eq 'AI') {
+        $suggestion = @($update.Output | Where-Object { $_ -and $_.PSObject.TypeNames -contains 'Silentwrap.AISuggestion' })
+        $first = $null
+        if ($suggestion.Count -gt 0) {
+            $first = $suggestion[0]
+        }
+        Show-SWGuiAISuggestion -Gui $Gui -Suggestion $first -Errors @($update.Errors)
+        Set-SWGuiBusy -Gui $Gui -Busy $false
+        return
+    }
+    if ($kind -eq 'AITest') {
+        $result = @($update.Output | Where-Object { $_ -and $_.PSObject.TypeNames -contains 'Silentwrap.AIConfiguration' })
+        if ($result.Count -gt 0) {
+            $c.AIStatusText.Text = 'Connection: ' + $result[0].Connection
+        }
+        else {
+            $c.AIStatusText.Text = 'Connection test failed: ' + (@($update.Errors) -join ' ')
+        }
+        $c.FooterText.Text = 'Ready.'
+        Set-SWGuiBusy -Gui $Gui -Busy $false
+        return
+    }
     if ($kind -eq 'Identify') {
         $info = @($update.Output | Where-Object { $_ -and $_.PSObject.TypeNames -contains 'Silentwrap.InstallerInfo' })
         if ($info.Count -gt 0) {

@@ -67,6 +67,15 @@ function New-SWPackage {
     PSADT runs the uninstall command from the app's uninstall registry entry
     as it is.
 
+    .PARAMETER AISuggestion
+    Switches suggested by AI assist (Get-SWAISuggestion) for this installer.
+    They are used as -InstallArguments and -UninstallArguments, labelled
+    AI-suggested in the package and the report, with the provider, model,
+    reasoning, sources and the facts that were sent. Only an accepted
+    suggestion for this exact file (same SHA-256) is used, and its switches
+    are checked against the safety rules again. Test-SWPackage still has to
+    prove them.
+
     .PARAMETER Force
     Replaces an existing package folder. Silentwrap only replaces a folder
     that it created (one with a silentwrap.json file).
@@ -86,6 +95,12 @@ function New-SWPackage {
 
     Packages an installer that Silentwrap does not recognise, with the
     switches from the vendor's documentation. Test-SWPackage proves them.
+
+    .EXAMPLE
+    Get-SWAISuggestion -Path .\vendor-setup.exe | Where-Object Accepted | ForEach-Object { New-SWPackage -Path .\vendor-setup.exe -OutputPath C:\Packages -AISuggestion $_ }
+
+    Packages an installer with switches that AI assist researched. The
+    package and report label them as AI-suggested.
 
     .EXAMPLE
     New-SWPackage -Path .\app.msi -OutputPath C:\Packages -WhatIf
@@ -127,6 +142,9 @@ function New-SWPackage {
         [AllowEmptyString()]
         [string]$UninstallArguments,
 
+        [PSTypeName('Silentwrap.AISuggestion')]
+        [psobject]$AISuggestion,
+
         [switch]$Force
     )
 
@@ -134,6 +152,45 @@ function New-SWPackage {
         $info = $InstallerInfo
         if ($PSCmdlet.ParameterSetName -eq 'Path') {
             $info = Get-SWInstallerInfo -Path $Path -ErrorAction Stop
+        }
+
+        $aiRecord = $null
+        if ($AISuggestion) {
+            $aiProblems = @()
+            if (-not $AISuggestion.Accepted) {
+                $aiProblems += 'The AI suggestion was not accepted: ' + (@($AISuggestion.Problems) -join ' ')
+            }
+            if ([string]$AISuggestion.InstallerSha256 -ne [string]$info.Sha256) {
+                $aiProblems += 'The AI suggestion is for a different installer file.'
+            }
+            $aiProblems += @(Test-SWAISuggestion -InstallArguments $AISuggestion.InstallArguments -UninstallArguments $AISuggestion.UninstallArguments)
+            if ($PSBoundParameters.ContainsKey('InstallArguments') -and $InstallArguments -ne $AISuggestion.InstallArguments) {
+                $aiProblems += 'Give either -AISuggestion or your own -InstallArguments, not both.'
+            }
+            if ($aiProblems.Count -gt 0) {
+                Write-Error -Message ($aiProblems -join ' ') -Category InvalidArgument -TargetObject $info.Path
+                return
+            }
+            $InstallArguments = $AISuggestion.InstallArguments
+            $PSBoundParameters['InstallArguments'] = $InstallArguments
+            if (-not $PSBoundParameters.ContainsKey('UninstallArguments') -and $AISuggestion.UninstallArguments) {
+                $UninstallArguments = $AISuggestion.UninstallArguments
+                $PSBoundParameters['UninstallArguments'] = $UninstallArguments
+            }
+            $aiRecord = [ordered]@{
+                Provider            = $AISuggestion.ProviderName
+                Model               = $AISuggestion.Model
+                RequestedAt         = $AISuggestion.RequestedAt
+                WebSearch           = [bool]$AISuggestion.WebSearch
+                SkillVersion        = $AISuggestion.SkillVersion
+                InstallArguments    = $AISuggestion.InstallArguments
+                UninstallArguments  = $AISuggestion.UninstallArguments
+                Confidence          = $AISuggestion.Confidence
+                InstallerTechnology = $AISuggestion.InstallerTechnology
+                Reasoning           = $AISuggestion.Reasoning
+                Sources             = @($AISuggestion.Sources | ForEach-Object { [ordered]@{ Title = $_.Title; Url = $_.Url } })
+                SentFacts           = $AISuggestion.SentFacts
+            }
         }
 
         $customSwitches = $PSBoundParameters.ContainsKey('InstallArguments') -or $PSBoundParameters.ContainsKey('UninstallArguments')
@@ -237,7 +294,10 @@ function New-SWPackage {
             }
         }
         else {
-            if ($customSwitches) {
+            if ($aiRecord) {
+                $warnings.Add("The silent switches were suggested by AI ($($aiRecord.Provider), $($aiRecord.Model)), not detected. Only the Sandbox test shows whether they work.")
+            }
+            elseif ($customSwitches) {
                 $warnings.Add('The silent switches were given with -InstallArguments or -UninstallArguments, not detected. Only the Sandbox test shows whether they work.')
             }
             $warnings.Add("Uninstall looks for an app named exactly '$displayName' in Add or Remove Programs. This name comes from the installer's version info and is not confirmed until the Sandbox test.")
@@ -288,7 +348,7 @@ function New-SWPackage {
                 Confidence         = $info.Confidence
                 InstallArguments   = $installArgumentList
                 UninstallArguments = $uninstallArgumentList
-                SwitchesSource     = $(if ($customSwitches) { 'User' } else { 'Rules' })
+                SwitchesSource     = $(if ($aiRecord) { 'AI' } elseif ($customSwitches) { 'User' } else { 'Rules' })
                 ProductCode        = $info.ProductCode
                 UpgradeCode        = $info.UpgradeCode
                 Documentation      = $info.Documentation
@@ -305,7 +365,10 @@ function New-SWPackage {
             Deployment                = $blocks
             Warnings                  = $warnings.ToArray()
         }
-        [System.IO.File]::WriteAllText($metadataPath, ($metadata | ConvertTo-Json -Depth 6), (New-Object -TypeName System.Text.UTF8Encoding -ArgumentList $false))
+        if ($aiRecord) {
+            $metadata.AISuggestion = $aiRecord
+        }
+        [System.IO.File]::WriteAllText($metadataPath, ($metadata | ConvertTo-Json -Depth 8), (New-Object -TypeName System.Text.UTF8Encoding -ArgumentList $false))
 
         $output = New-Object -TypeName PSObject -Property ([ordered]@{
                 Path                 = $root
