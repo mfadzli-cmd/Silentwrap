@@ -148,9 +148,10 @@ function Set-SWGuiBusy {
     $c.ReviewGroup.IsEnabled = $hasInfo -and -not $Busy
     $c.RunGroup.IsEnabled = $hasInfo -or ($Busy -and $Gui.State.TaskKind -eq 'Run')
     $c.RunButton.IsEnabled = $hasInfo -and -not $Busy
-    foreach ($name in @('TestHostCombo', 'TimeoutBox', 'AllowNetworkCheck', 'ForceCheck')) {
+    foreach ($name in @('TestHostCombo', 'TimeoutBox', 'AllowNetworkCheck', 'ForceCheck', 'AIAutoFixCheck')) {
         $c[$name].IsEnabled = -not $Busy
     }
+    $c.AIFixButton.IsEnabled = -not $Busy -and $Gui.State.AIFixAvailable
     $c.CancelButton.IsEnabled = $Busy -and $Gui.State.TaskKind -eq 'Run'
 }
 
@@ -182,6 +183,8 @@ function Clear-SWGuiReview {
     $c.IdentifyStatusText.Text = ''
     $Gui.State.AISuggestion = $null
     $c.AISuggestionBanner.Visibility = 'Collapsed'
+    $Gui.State.AIFixAvailable = $false
+    $c.AIFixPanel.Visibility = 'Collapsed'
     Update-SWGuiAIPanel -Gui $Gui
 }
 
@@ -346,6 +349,7 @@ function Invoke-SWGuiRun {
         TimeoutMinutes     = $c.TimeoutBox.Text
         AllowNetwork       = [bool]$c.AllowNetworkCheck.IsChecked
         Force              = [bool]$c.ForceCheck.IsChecked
+        AIFix              = $c.AIAutoFixCheck.Visibility -eq 'Visible' -and [bool]$c.AIAutoFixCheck.IsChecked
     }
     $problems = $null
     $parameters = ConvertTo-SWGuiRunParameter -InstallerInfo $info -Form $form -AISuggestion $Gui.State.AISuggestion -ErrorAction SilentlyContinue -ErrorVariable problems
@@ -367,6 +371,9 @@ function Invoke-SWGuiRun {
         $Gui.State.Settings.TimeoutMinutes = $parameters.TimeoutMinutes
     }
     $Gui.State.Settings.AllowNetwork = $form.AllowNetwork
+    if ($c.AIAutoFixCheck.Visibility -eq 'Visible') {
+        $Gui.State.Settings.AIAutoFix = [bool]$c.AIAutoFixCheck.IsChecked
+    }
     try {
         Set-SWSetting -Setting $Gui.State.Settings -ErrorAction Stop
     }
@@ -376,6 +383,8 @@ function Invoke-SWGuiRun {
 
     $c.LogBox.Clear()
     $c.ResultGroup.Visibility = 'Collapsed'
+    $c.AIFixPanel.Visibility = 'Collapsed'
+    $Gui.State.AIFixAvailable = $false
     $c.RunProgress.IsIndeterminate = $false
     $c.RunProgress.Value = 0
     $c.ProgressText.Text = 'Starting.'
@@ -439,13 +448,17 @@ function Receive-SWGuiTask {
     $kind = $Gui.State.TaskKind
     $Gui.State.TaskKind = $null
 
-    if ($kind -eq 'AI') {
+    if ($kind -in @('AI', 'AIFix')) {
         $suggestion = @($update.Output | Where-Object { $_ -and $_.PSObject.TypeNames -contains 'Silentwrap.AISuggestion' })
         $first = $null
         if ($suggestion.Count -gt 0) {
             $first = $suggestion[0]
         }
         Show-SWGuiAISuggestion -Gui $Gui -Suggestion $first -Errors @($update.Errors)
+        if ($kind -eq 'AIFix') {
+            Update-SWGuiAIFixPanel -Gui $Gui
+            $c.AIFixText.Text = $c.AISuggestionTitle.Text + [Environment]::NewLine + $c.AISuggestionText.Text
+        }
         Set-SWGuiBusy -Gui $Gui -Busy $false
         return
     }
@@ -478,6 +491,11 @@ function Receive-SWGuiTask {
     $result = @($update.Output | Where-Object { $_ -and $_.PSObject.TypeNames -contains 'Silentwrap.Result' })
     if ($result.Count -gt 0) {
         $Gui.State.Result = $result[0]
+    }
+    if ($null -ne $Gui.State.AISuggestion -and [string](Get-SWPropertyValue $Gui.State.AISuggestion 'Purpose') -eq 'Fix') {
+        # A fix is used once; asking again gives a new one based on this test.
+        $Gui.State.AISuggestion = $null
+        $c.AISuggestionBanner.Visibility = 'Collapsed'
     }
     foreach ($problem in @($update.Errors)) {
         $c.LogBox.AppendText('ERROR: ' + $problem + [Environment]::NewLine)
@@ -542,6 +560,9 @@ function Show-SWGuiResult {
         $c.ResultBanner.Background = $brush.ConvertFromString('#FFFDE7E7')
         $c.ResultTitle.Text = ('FAILED  {0}' -f $result.AppName)
         $c.ResultDetail.Text = ((@($result.Failures) -join [Environment]::NewLine) + [Environment]::NewLine + 'No .intunewin file was built. The report has the logs. You can change the switches and run the test again with "Replace an existing package folder" ticked.')
+        if (@($result.AIFixes).Count -gt 0) {
+            $c.ResultDetail.Text += [Environment]::NewLine + ('AI tried {0} fix(es) in this run; the report lists every attempt.' -f @($result.AIFixes | Where-Object { $_.Accepted }).Count)
+        }
         $c.ProgressText.Text = 'Done.'
     }
 
@@ -549,6 +570,8 @@ function Show-SWGuiResult {
     $c.OpenFolderButton.IsEnabled = $hasResult -and $result.PackageRoot -and (Test-Path -LiteralPath $result.PackageRoot)
     $c.OpenReportButton.IsEnabled = $hasResult -and $result.ReportPath -and (Test-Path -LiteralPath $result.ReportPath)
     $c.CopyIntuneButton.IsEnabled = $hasResult -and $result.Passed -and $result.IntuneJsonPath -and (Test-Path -LiteralPath $result.IntuneJsonPath)
+    $c.AIFixText.Text = ''
+    Update-SWGuiAIFixPanel -Gui $Gui
     $c.FooterText.Text = 'Ready.'
 }
 

@@ -64,17 +64,8 @@ function Get-SWAISuggestion {
             $info = Get-SWInstallerInfo -Path $Path -ErrorAction Stop
         }
 
-        $configuration = Get-SWAIConfiguration
-        if ($configuration.Provider -eq 'None') {
-            Write-Error -Message 'AI assist is off. Turn it on with Set-SWAIConfiguration -Provider Anthropic (or OpenAI or AzureOpenAI) and your own API key.' -Category NotEnabled
-            return
-        }
-        if (-not $configuration.HasKey) {
-            Write-Error -Message ('There is no {0} API key. Save one with Set-SWAIConfiguration -Provider {1} -ApiKey (Read-Host -AsSecureString). {2}' -f $configuration.ProviderName, $configuration.Provider, $configuration.KeyInstructions) -Category AuthenticationError
-            return
-        }
-        if (-not $configuration.Enabled) {
-            Write-Error -Message 'AI assist is not fully set up. Run Get-SWAIConfiguration to see what is missing.' -Category NotEnabled
+        $configuration = Get-SWAIReadyConfiguration
+        if ($null -eq $configuration) {
             return
         }
 
@@ -102,70 +93,6 @@ function Get-SWAISuggestion {
         $answer = Invoke-SWAIRequest -Configuration $configuration -Key $key.Key -System $system -Prompt $prompt -ErrorAction Stop
         $key = $null
 
-        $parsed = ConvertFrom-SWAIAnswer -Text $answer.Text
-        $problems = New-Object -TypeName System.Collections.Generic.List[string]
-        $found = $false
-        $install = ''
-        $uninstall = ''
-        $confidence = 'Low'
-        $reasoning = ''
-        $technology = ''
-        $sources = New-Object -TypeName System.Collections.Generic.List[object]
-        if ($null -eq $parsed) {
-            $problems.Add('The AI answer had no valid JSON result, so it was not used.')
-            $reasoning = $answer.Text
-        }
-        else {
-            $found = [bool](Get-SWPropertyValue $parsed 'found')
-            $install = ([string](Get-SWPropertyValue $parsed 'installArguments')).Trim()
-            $uninstall = ([string](Get-SWPropertyValue $parsed 'uninstallArguments')).Trim()
-            $technology = [string](Get-SWPropertyValue $parsed 'installerTechnology')
-            $reasoning = [string](Get-SWPropertyValue $parsed 'reasoning')
-            $level = [string](Get-SWPropertyValue $parsed 'confidence')
-            if ($level -in @('High', 'Medium', 'Low')) {
-                $confidence = (Get-Culture).TextInfo.ToTitleCase($level.ToLowerInvariant())
-            }
-            foreach ($source in @(Get-SWPropertyValue $parsed 'sources' | Where-Object { $_ })) {
-                $url = [string](Get-SWPropertyValue $source 'url')
-                if ($url -match '^https?://\S+$') {
-                    $sources.Add([pscustomobject]@{ Title = [string](Get-SWPropertyValue $source 'title'); Url = $url })
-                }
-            }
-            if (-not $found) {
-                $problems.Add('The AI did not find documented silent switches for this installer.')
-            }
-            else {
-                foreach ($problem in @(Test-SWAISuggestion -InstallArguments $install -UninstallArguments $uninstall)) {
-                    $problems.Add($problem)
-                }
-            }
-        }
-        # Pages the provider cited or searched, after the ones the answer lists.
-        foreach ($url in @($answer.Sources)) {
-            if (-not ($sources | Where-Object { $_.Url -eq $url })) {
-                $sources.Add([pscustomobject]@{ Title = ''; Url = $url })
-            }
-        }
-
-        $output = New-Object -TypeName PSObject -Property ([ordered]@{
-                Accepted            = ($found -and $problems.Count -eq 0)
-                InstallArguments    = $install
-                UninstallArguments  = $uninstall
-                Confidence          = $confidence
-                InstallerTechnology = $technology
-                Reasoning           = $reasoning
-                Sources             = $sources.ToArray()
-                Problems            = $problems.ToArray()
-                Provider            = $configuration.Provider
-                ProviderName        = $configuration.ProviderName
-                Model               = $answer.Model
-                WebSearch           = [bool]$configuration.WebSearch
-                RequestedAt         = $requestedAt
-                InstallerSha256     = [string]$info.Sha256
-                SentFacts           = $facts
-                SkillVersion        = (Get-FileHash -LiteralPath $skillPath -Algorithm SHA256).Hash.Substring(0, 12)
-            })
-        $output.PSObject.TypeNames.Insert(0, 'Silentwrap.AISuggestion')
-        $output
+        ConvertTo-SWAISuggestion -Answer $answer -Configuration $configuration -InstallerSha256 ([string]$info.Sha256) -Facts $facts -SkillPath $skillPath -RequestedAt $requestedAt -Purpose Research
     }
 }

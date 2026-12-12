@@ -26,6 +26,8 @@ function Get-SWSetting {
         AIEndpoint     = ''
         AIWebSearch    = $true
         AIVault        = ''
+        # Retry with AI-fixed switches after a failed test, without asking each time.
+        AIAutoFix      = $false
     }
 
     $path = Join-Path -Path (Get-SWCachePath) -ChildPath 'settings.json'
@@ -65,7 +67,7 @@ function Get-SWSetting {
                     $settings.AIProvider = [string]$property.Value
                 }
             }
-            { $_ -in @('AllowNetwork', 'AIWebSearch') } {
+            { $_ -in @('AllowNetwork', 'AIWebSearch', 'AIAutoFix') } {
                 $settings[$name] = [bool]$property.Value
             }
             default {

@@ -25,7 +25,7 @@ function ConvertTo-SWGuiRunParameter {
     .PARAMETER Form
     The values in the window: OutputPath, AppName, AppVendor, AppVersion,
     InstallArguments, UninstallArguments, TestHost, TimeoutMinutes,
-    AllowNetwork and Force.
+    AllowNetwork, Force and AIFix (retry with AI-fixed switches after a failed test).
     #>
     [CmdletBinding()]
     [OutputType([hashtable])]
@@ -109,6 +109,13 @@ function ConvertTo-SWGuiRunParameter {
         $parameters.Remove('InstallArguments')
         $parameters.Remove('UninstallArguments')
         $parameters.AISuggestion = $AISuggestion
+        if ([string](Get-SWPropertyValue $AISuggestion 'Purpose') -eq 'Fix') {
+            # A fix replaces the failed package it was made for; its attempts stay on record.
+            $parameters.Force = $true
+        }
+    }
+    if ($type -ne 'Msi' -and $Form.Contains('AIFix') -and [bool]$Form['AIFix']) {
+        $parameters.AIFix = $true
     }
 
     $testHost = & $read 'TestHost'

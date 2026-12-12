@@ -201,6 +201,26 @@ Describe 'ConvertTo-SWGuiRunParameter' {
         $parameters.InstallArguments | Should -Be '-q -norestart'
     }
 
+    It 'replaces the failed package when it passes on an AI fix' {
+        $fix = [pscustomobject]@{ Purpose = 'Fix'; InstallArguments = '/VERYSILENT'; UninstallArguments = '' }
+        $parameters = InModuleScope Silentwrap -Parameters @{ Info = $unknown; Suggestion = $fix } {
+            ConvertTo-SWGuiRunParameter -InstallerInfo $Info -Form @{ OutputPath = 'C:\Packages'; InstallArguments = '/VERYSILENT'; UninstallArguments = '' } -AISuggestion $Suggestion
+        }
+        $parameters.AISuggestion | Should -Be $fix
+        $parameters.Force | Should -BeTrue
+    }
+
+    It 'turns on the AI fix loop when asked, but not for an MSI' {
+        $parameters = InModuleScope Silentwrap -Parameters @{ Info = $nsis } {
+            ConvertTo-SWGuiRunParameter -InstallerInfo $Info -Form @{ OutputPath = 'C:\Packages'; InstallArguments = $Info.InstallArguments; UninstallArguments = $Info.UninstallArguments; AIFix = $true }
+        }
+        $parameters.AIFix | Should -BeTrue
+        $parameters = InModuleScope Silentwrap -Parameters @{ Info = $msi } {
+            ConvertTo-SWGuiRunParameter -InstallerInfo $Info -Form @{ OutputPath = 'C:\Packages'; AIFix = $true }
+        }
+        $parameters.ContainsKey('AIFix') | Should -BeFalse
+    }
+
     It 'needs an output folder' {
         $parameters = InModuleScope Silentwrap -Parameters @{ Info = $nsis } {
             ConvertTo-SWGuiRunParameter -InstallerInfo $Info -Form @{ OutputPath = '' } -ErrorAction SilentlyContinue

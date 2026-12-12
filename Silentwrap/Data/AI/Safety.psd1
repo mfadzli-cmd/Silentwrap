@@ -10,6 +10,10 @@
     # Longer arguments are rejected outright.
     MaxLength        = 400
 
+    # How many times AI may propose new switches after failed tests of one
+    # package (Get-SWAIFixSuggestion). Each attempt is a full Sandbox test.
+    MaxFixAttempts   = 3
+
     Rules            = @(
         @{ Pattern = '[\x00-\x1F\x7F]'; Reason = 'contains a line break or another control character' }
         @{ Pattern = '[&|;<>`^]'; Reason = 'chains, pipes or redirects commands (& | ; < > ` ^)' }

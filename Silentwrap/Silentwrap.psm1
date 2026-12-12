@@ -43,7 +43,7 @@ Update-TypeData -TypeName 'Silentwrap.Prerequisite' -DefaultDisplayPropertySet @
 ) -Force
 
 Update-TypeData -TypeName 'Silentwrap.AISuggestion' -DefaultDisplayPropertySet @(
-    'Accepted', 'InstallArguments', 'UninstallArguments', 'Confidence', 'Reasoning', 'Problems', 'ProviderName', 'Model'
+    'Accepted', 'Purpose', 'InstallArguments', 'UninstallArguments', 'Confidence', 'Diagnosis', 'Reasoning', 'Problems', 'ProviderName', 'Model'
 ) -Force
 Update-TypeData -TypeName 'Silentwrap.AIConfiguration' -DefaultDisplayPropertySet @(
     'Enabled', 'ProviderName', 'Model', 'Endpoint', 'WebSearch', 'KeySource', 'Connection'
@@ -61,4 +61,5 @@ Export-ModuleMember -Function @(
     'Get-SWAISuggestion'
     'Get-SWAIConfiguration'
     'Set-SWAIConfiguration'
+    'Get-SWAIFixSuggestion'
 )

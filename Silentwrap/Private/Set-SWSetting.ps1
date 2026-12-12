@@ -18,7 +18,7 @@ function Set-SWSetting {
         [System.Collections.IDictionary]$Setting
     )
 
-    $known = @('OutputPath', 'TestHost', 'TimeoutMinutes', 'AllowNetwork', 'AIProvider', 'AIModel', 'AIEndpoint', 'AIWebSearch', 'AIVault')
+    $known = @('OutputPath', 'TestHost', 'TimeoutMinutes', 'AllowNetwork', 'AIProvider', 'AIModel', 'AIEndpoint', 'AIWebSearch', 'AIVault', 'AIAutoFix')
     $values = [ordered]@{}
     foreach ($name in $known) {
         if ($Setting.Contains($name)) {

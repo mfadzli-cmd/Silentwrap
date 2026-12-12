@@ -11,6 +11,8 @@ function Invoke-Silentwrap {
     3. Test-SWPackage: installs, detects, uninstalls and detects again in
        Windows Sandbox, correcting the uninstall name if needed.
     4. New-SWIntuneWin: builds the .intunewin file, only if the test passed.
+       With -AIFix, a failed test of an .exe package first goes to your AI
+       provider for a diagnosis and new switches, which are tested again.
     5. Export-SWReport: writes report.md (always) and intune.json (only if
        the test passed).
 
@@ -64,6 +66,19 @@ function Invoke-Silentwrap {
     Switches already suggested by Get-SWAISuggestion for this installer.
     See New-SWPackage.
 
+    .PARAMETER AIFix
+    When the test of an .exe package fails, asks your AI provider why (see
+    Get-SWAIFixSuggestion), rebuilds the package with the switches it
+    proposes and tests again, until a test passes, the AI has no new
+    switches to propose, or -AIFixAttempts is reached. Each attempt is a full
+    Sandbox test. Every attempt is kept in the package and listed in the
+    report, and a .intunewin is only built after a test passes. Needs AI
+    assist turned on with your own API key.
+
+    .PARAMETER AIFixAttempts
+    The most AI fix attempts for this run, from 1 to 3. The default is 3.
+    Silentwrap allows at most 3 for one package, counting earlier runs.
+
     .PARAMETER TestHost
     Sandbox (default) or Local. See Test-SWPackage.
 
@@ -97,6 +112,12 @@ function Invoke-Silentwrap {
 
     Packages an installer that Silentwrap does not recognise, with switches
     that your AI provider researched, and proves them in Windows Sandbox.
+
+    .EXAMPLE
+    Invoke-Silentwrap -Path .\vendor-setup.exe -OutputPath C:\Packages -AIAssist -AIFix
+
+    Lets your AI provider research the switches, and when the Sandbox test
+    fails, diagnose the failure and try corrected switches, up to 3 times.
 
     .EXAMPLE
     $result = Invoke-Silentwrap -Path .\setup.exe -OutputPath C:\Packages
@@ -134,6 +155,11 @@ function Invoke-Silentwrap {
 
         [PSTypeName('Silentwrap.AISuggestion')]
         [psobject]$AISuggestion,
+
+        [switch]$AIFix,
+
+        [ValidateRange(1, 3)]
+        [int]$AIFixAttempts = 3,
 
         [ValidateSet('Sandbox', 'Local')]
         [string]$TestHost = 'Sandbox',
@@ -239,15 +265,70 @@ function Invoke-Silentwrap {
 
     Write-Verbose "Step 3 of 5: testing the package ($TestHost)."
     & $status '[3/5] Test' ('Installing and uninstalling in {0}. This usually takes a few minutes.' -f $hostName)
+    $showTest = {
+        param($Test)
+        if ($Test.Passed) {
+            & $status '' ('Passed: installed in {0} s, detected, uninstalled in {1} s, gone.' -f $Test.InstallSeconds, $Test.UninstallSeconds) Green
+        }
+        else {
+            & $status '' ('Failed. ' + (@($Test.Failures) -join ' ')) Red
+        }
+        if ($Test.CorrectedDuringTest -or $Test.Retested) {
+            & $status '' ('Registered as ''{0}'', so the uninstall step was corrected.' -f (Get-SWPropertyValue $Test 'ObservedApp.DisplayName'))
+        }
+    }
     $test = Test-SWPackage -PackageRoot $package.Path -TestHost $TestHost -TimeoutMinutes $TimeoutMinutes -AllowNetwork:$AllowNetwork -ErrorAction Stop
-    if ($test.Passed) {
-        & $status '' ('Passed: installed in {0} s, detected, uninstalled in {1} s, gone.' -f $test.InstallSeconds, $test.UninstallSeconds) Green
+    & $showTest $test
+
+    # The fix loop: AI reads why the test failed and proposes new switches, which
+    # are packaged and tested like any others, a limited number of times.
+    $fixes = New-Object -TypeName System.Collections.Generic.List[object]
+    if (-not $test.Passed -and $AIFix -and $info.InstallerType -eq 'Msi') {
+        & $status '' 'AI fix is not used for MSI packages, which always use the standard Windows Installer switches.' Yellow
     }
-    else {
-        & $status '' 'Failed.' Red
+    elseif (-not $test.Passed -and $AIFix) {
+        while (-not $test.Passed -and $fixes.Count -lt $AIFixAttempts) {
+            $configuration = Get-SWAIConfiguration
+            & $status '[3/5] Test' ('Asking {0} ({1}) why the test failed (AI fix).' -f $configuration.ProviderName, $configuration.Model) Yellow
+            $fix = $null
+            try {
+                $fix = Get-SWAIFixSuggestion -PackageRoot $package.Path -Confirm:$false -ErrorAction Stop
+            }
+            catch {
+                & $status '' ('AI fix stopped: ' + $_.Exception.Message) Yellow
+                break
+            }
+            if ($null -eq $fix) {
+                break
+            }
+            $fixes.Add($fix)
+            if ($fix.Diagnosis) {
+                & $status '' ('AI diagnosis: ' + $fix.Diagnosis)
+            }
+            if (-not $fix.Accepted) {
+                & $status '' ('No new switches to try. ' + ((@($fix.Problems) + @($fix.Reasoning) | Where-Object { $_ }) -join ' ')) Yellow
+                break
+            }
+            & $status '' ('AI fix {0} of {1}: trying {2} to install, {3} to uninstall ({4} confidence).' -f $fix.Attempt, $fix.MaxAttempts, $fix.InstallArguments, $(if ($fix.UninstallArguments) { $fix.UninstallArguments } else { 'the registered uninstaller as it is' }), $fix.Confidence)
+
+            $fixParameters = @{ InstallerInfo = $info; OutputPath = $OutputPath; AISuggestion = $fix; Force = $true; ErrorAction = 'Stop' }
+            foreach ($name in @('AppName', 'AppVendor', 'AppVersion')) {
+                if ($PSBoundParameters.ContainsKey($name)) {
+                    $fixParameters[$name] = $PSBoundParameters[$name]
+                }
+            }
+            $package = New-SWPackage @fixParameters
+            if ($null -eq $package) {
+                break
+            }
+            & $status '[2/5] Package' ('Rebuilt with the AI-fixed switches: {0}' -f $package.Path)
+            & $status '[3/5] Test' ('Installing and uninstalling in {0} again.' -f $hostName)
+            $test = Test-SWPackage -PackageRoot $package.Path -TestHost $TestHost -TimeoutMinutes $TimeoutMinutes -AllowNetwork:$AllowNetwork -ErrorAction Stop
+            & $showTest $test
+        }
     }
-    if ($test.CorrectedDuringTest -or $test.Retested) {
-        & $status '' ('Registered as ''{0}'', so the uninstall step was corrected.' -f (Get-SWPropertyValue $test 'ObservedApp.DisplayName'))
+    elseif (-not $test.Passed -and $info.InstallerType -ne 'Msi' -and (Get-SWAIConfiguration).Enabled) {
+        & $status '' ('AI assist can read the logs and propose other switches: run again with -AIFix, or use Get-SWAIFixSuggestion -PackageRoot ''{0}''.' -f $package.Path)
     }
 
     $intuneWin = $null
@@ -284,6 +365,7 @@ function Invoke-Silentwrap {
             Package        = $package
             Test           = $test
             IntuneWin      = $intuneWin
+            AIFixes        = $fixes.ToArray()
         })
     if (-not $output.AppVersion) {
         $output.AppVersion = $package.AppVersion

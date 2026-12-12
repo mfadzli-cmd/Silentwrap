@@ -76,6 +76,11 @@ function New-SWPackage {
     are checked against the safety rules again. Test-SWPackage still has to
     prove them.
 
+    A fix from Get-SWAIFixSuggestion (Purpose Fix) replaces the failed
+    package it was made for, so it needs -Force. The switches and failures
+    of the earlier attempts are kept in silentwrap.json (PreviousAttempts)
+    and their test logs stay in the Tests folder, and the report lists them.
+
     .PARAMETER Force
     Replaces an existing package folder. Silentwrap only replaces a folder
     that it created (one with a silentwrap.json file).
@@ -173,14 +178,17 @@ function New-SWPackage {
             }
             $InstallArguments = $AISuggestion.InstallArguments
             $PSBoundParameters['InstallArguments'] = $InstallArguments
-            if (-not $PSBoundParameters.ContainsKey('UninstallArguments') -and $AISuggestion.UninstallArguments) {
-                $UninstallArguments = $AISuggestion.UninstallArguments
+            $isFix = [string](Get-SWPropertyValue $AISuggestion 'Purpose') -eq 'Fix'
+            if (-not $PSBoundParameters.ContainsKey('UninstallArguments') -and ($AISuggestion.UninstallArguments -or $isFix)) {
+                # A fix gives the complete switches: empty uninstall switches mean the
+                # registered uninstaller is silent on its own.
+                $UninstallArguments = [string]$AISuggestion.UninstallArguments
                 $PSBoundParameters['UninstallArguments'] = $UninstallArguments
             }
             $aiRecord = [ordered]@{
                 Provider            = $AISuggestion.ProviderName
                 Model               = $AISuggestion.Model
-                RequestedAt         = $AISuggestion.RequestedAt
+                RequestedAt         = ConvertTo-SWUtcText $AISuggestion.RequestedAt
                 WebSearch           = [bool]$AISuggestion.WebSearch
                 SkillVersion        = $AISuggestion.SkillVersion
                 InstallArguments    = $AISuggestion.InstallArguments
@@ -190,6 +198,17 @@ function New-SWPackage {
                 Reasoning           = $AISuggestion.Reasoning
                 Sources             = @($AISuggestion.Sources | ForEach-Object { [ordered]@{ Title = $_.Title; Url = $_.Url } })
                 SentFacts           = $AISuggestion.SentFacts
+            }
+            $aiRecord.Id = [string](Get-SWPropertyValue $AISuggestion 'Id')
+            if ($isFix) {
+                $aiRecord.Purpose = 'Fix'
+                $aiRecord.Attempt = Get-SWPropertyValue $AISuggestion 'Attempt'
+                $aiRecord.MaxAttempts = Get-SWPropertyValue $AISuggestion 'MaxAttempts'
+                $aiRecord.Diagnosis = [string](Get-SWPropertyValue $AISuggestion 'Diagnosis')
+                $aiRecord.SentEvidence = Get-SWPropertyValue $AISuggestion 'SentEvidence'
+            }
+            else {
+                $aiRecord.Purpose = 'Research'
             }
         }
 
@@ -264,12 +283,36 @@ function New-SWPackage {
             return
         }
 
+        # A fix replaces the failed package, but the earlier attempts stay on record:
+        # their switches and failures go into the new silentwrap.json and their test
+        # logs stay in Tests\.
+        $previousAttempts = @()
+        $keptTests = $null
+        if ($aiRecord -and $aiRecord.Purpose -eq 'Fix' -and (Test-Path -LiteralPath $metadataPath -PathType Leaf)) {
+            $oldMetadata = Get-Content -LiteralPath $metadataPath -Raw | ConvertFrom-Json
+            $oldId = [string](Get-SWPropertyValue $oldMetadata 'AISuggestion.Id')
+            if ($oldId -and $oldId -eq [string]$aiRecord.Id) {
+                Write-Error -Message 'This AI fix has already been packaged and tested. Ask for a new one with Get-SWAIFixSuggestion.' -Category InvalidOperation -TargetObject $root
+                return
+            }
+            $previousAttempts = @(Get-SWPreviousAttempt -PackageRoot $root -Metadata $oldMetadata -Suggestion $AISuggestion -InstallerSha256 $info.Sha256)
+            $testsPath = Join-Path -Path $root -ChildPath 'Tests'
+            if ($previousAttempts.Count -gt 0 -and (Test-Path -LiteralPath $testsPath)) {
+                # Next to the package, so the move stays on the same drive.
+                $keptTests = Join-Path -Path (Split-Path -Path $root -Parent) -ChildPath ('.silentwrap-tests-' + [guid]::NewGuid().ToString('N'))
+                Move-Item -LiteralPath $testsPath -Destination $keptTests
+            }
+        }
+
         if (Test-Path -LiteralPath $root) {
             Remove-Item -LiteralPath $root -Recurse -Force
         }
         New-Item -ItemType Directory -Path $root -Force | Out-Null
         $root = (Resolve-Path -LiteralPath $root).Path
         $metadataPath = Join-Path -Path $root -ChildPath 'silentwrap.json'
+        if ($keptTests) {
+            Move-Item -LiteralPath $keptTests -Destination (Join-Path -Path $root -ChildPath 'Tests')
+        }
 
         $packagePath = Invoke-SWAdtTemplate -Destination $root -Name 'Package'
         $filesPath = Join-Path -Path $packagePath -ChildPath 'Files'
@@ -368,7 +411,10 @@ function New-SWPackage {
         if ($aiRecord) {
             $metadata.AISuggestion = $aiRecord
         }
-        [System.IO.File]::WriteAllText($metadataPath, ($metadata | ConvertTo-Json -Depth 8), (New-Object -TypeName System.Text.UTF8Encoding -ArgumentList $false))
+        if ($previousAttempts.Count -gt 0) {
+            $metadata.PreviousAttempts = $previousAttempts
+        }
+        [System.IO.File]::WriteAllText($metadataPath, ($metadata | ConvertTo-Json -Depth 10), (New-Object -TypeName System.Text.UTF8Encoding -ArgumentList $false))
 
         $output = New-Object -TypeName PSObject -Property ([ordered]@{
                 Path                 = $root

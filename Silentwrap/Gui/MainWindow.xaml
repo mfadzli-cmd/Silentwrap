@@ -150,6 +150,8 @@
                                               Content="Allow network in the test"/>
                                     <CheckBox x:Name="ForceCheck" VerticalAlignment="Center" Content="Replace an existing package folder"/>
                                 </WrapPanel>
+                                <CheckBox x:Name="AIAutoFixCheck" Margin="0,0,0,10" Visibility="Collapsed"
+                                          Content="If the test fails, let AI read the logs, fix the switches and test again (up to 3 times)"/>
                                 <StackPanel Orientation="Horizontal">
                                     <Button x:Name="RunButton" Content="Package and test" FontWeight="SemiBold"/>
                                     <Button x:Name="CancelButton" Content="Cancel" IsEnabled="False"/>
@@ -176,6 +178,15 @@
                                     <Button x:Name="OpenReportButton" Content="Open report" Margin="0,0,8,6"/>
                                     <Button x:Name="CopyIntuneButton" Content="Copy Intune settings" Margin="0,0,8,6"/>
                                 </WrapPanel>
+                                <Border x:Name="AIFixPanel" Padding="10,8" Margin="0,4,0,0" CornerRadius="3" Background="#FFF1ECFB" Visibility="Collapsed">
+                                    <StackPanel>
+                                        <StackPanel Orientation="Horizontal">
+                                            <Button x:Name="AIFixButton" Content="Ask AI to fix"/>
+                                            <TextBlock x:Name="AIFixHintText" Style="{StaticResource Hint}" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                                        </StackPanel>
+                                        <TextBlock x:Name="AIFixText" TextWrapping="Wrap" Margin="0,6,0,0"/>
+                                    </StackPanel>
+                                </Border>
                             </StackPanel>
                         </GroupBox>
 

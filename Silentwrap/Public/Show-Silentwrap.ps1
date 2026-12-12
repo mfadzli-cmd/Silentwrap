@@ -91,14 +91,15 @@ function Show-Silentwrap {
         Controls = $loaded.Controls
         Timer    = $timer
         State    = @{
-            Info     = $null
-            Task     = $null
-            TaskKind = $null
-            Result       = $null
-            Settings     = Get-SWSetting
-            AI           = $null
-            AISuggestion = $null
-            LoadingAI    = $false
+            Info           = $null
+            Task           = $null
+            TaskKind       = $null
+            Result         = $null
+            Settings       = Get-SWSetting
+            AI             = $null
+            AISuggestion   = $null
+            LoadingAI      = $false
+            AIFixAvailable = $false
         }
     }
     $c = $gui.Controls
@@ -120,6 +121,7 @@ function Show-Silentwrap {
     }
     $c.TimeoutBox.Text = [string]$settings.TimeoutMinutes
     $c.AllowNetworkCheck.IsChecked = [bool]$settings.AllowNetwork
+    $c.AIAutoFixCheck.IsChecked = [bool]$settings.AIAutoFix
     if ($Path) {
         $c.InstallerPathBox.Text = $Path
     }
@@ -186,6 +188,9 @@ function Show-Silentwrap {
 
     $c.AskAIButton.Add_Click({
             Invoke-SWGuiAction -Gui $gui -Action { Invoke-SWGuiAskAI -Gui $gui }
+        })
+    $c.AIFixButton.Add_Click({
+            Invoke-SWGuiAction -Gui $gui -Action { Invoke-SWGuiAIFix -Gui $gui }
         })
 
     $c.AIProviderCombo.Add_SelectionChanged({

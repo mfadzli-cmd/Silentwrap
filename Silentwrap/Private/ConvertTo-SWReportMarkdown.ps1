@@ -198,7 +198,10 @@ function ConvertTo-SWReportMarkdown {
     & $add '## How the installer was identified'
     & $add
     $switchesSource = Get-SWPropertyValue $Metadata 'Installer.SwitchesSource'
-    if ($switchesSource -eq 'AI') {
+    if ($switchesSource -eq 'AI' -and [string](Get-SWPropertyValue $Metadata 'AISuggestion.Purpose') -eq 'Fix') {
+        & $add ('Silentwrap identified the installer as **{0}** with {1} confidence. The switches are an **AI fix**: `{2}` to install, `{3}` to uninstall. {4} ({5}) proposed them after reading why an earlier test failed (see Earlier attempts). They passed Silentwrap''s safety checks, and the test above is the evidence of whether they work.' -f (Get-SWPropertyValue $Metadata 'Installer.InstallerType'), (Get-SWPropertyValue $Metadata 'Installer.Confidence'), (& $codeSpan (Get-SWPropertyValue $Metadata 'Installer.InstallArguments')), (& $codeSpan (Get-SWPropertyValue $Metadata 'Installer.UninstallArguments')), (& $md (Get-SWPropertyValue $Metadata 'AISuggestion.Provider')), (& $md (Get-SWPropertyValue $Metadata 'AISuggestion.Model')))
+    }
+    elseif ($switchesSource -eq 'AI') {
         & $add ('Silentwrap identified the installer as **{0}** with {1} confidence. The switches are **AI-suggested**: `{2}` to install, `{3}` to uninstall. They were researched by {4} ({5}), passed Silentwrap''s safety checks, and the test above is the evidence that they work.' -f (Get-SWPropertyValue $Metadata 'Installer.InstallerType'), (Get-SWPropertyValue $Metadata 'Installer.Confidence'), (& $codeSpan (Get-SWPropertyValue $Metadata 'Installer.InstallArguments')), (& $codeSpan (Get-SWPropertyValue $Metadata 'Installer.UninstallArguments')), (& $md (Get-SWPropertyValue $Metadata 'AISuggestion.Provider')), (& $md (Get-SWPropertyValue $Metadata 'AISuggestion.Model')))
     }
     elseif ($switchesSource -eq 'User') {
@@ -220,17 +223,30 @@ function ConvertTo-SWReportMarkdown {
 
     $ai = Get-SWPropertyValue $Metadata 'AISuggestion'
     if ($ai) {
-        & $add '## AI suggestion'
+        $isFix = [string](Get-SWPropertyValue $ai 'Purpose') -eq 'Fix'
+        if ($isFix) {
+            & $add '## AI fix'
+        }
+        else {
+            & $add '## AI suggestion'
+        }
         & $add
         & $add '| | |'
         & $add '|---|---|'
+        if ($isFix) {
+            & $add ('| Attempt | {0} of {1} |' -f (& $md (Get-SWPropertyValue $ai 'Attempt')), (& $md (Get-SWPropertyValue $ai 'MaxAttempts')))
+        }
         & $add ('| Provider and model | {0}, {1} |' -f (& $md $ai.Provider), (& $md $ai.Model))
-        & $add ('| Asked at (UTC) | {0} |' -f (& $md $ai.RequestedAt))
+        & $add ('| Asked at (UTC) | {0} |' -f (& $md (ConvertTo-SWUtcText $ai.RequestedAt)))
         & $add ('| Web search | {0} |' -f $(if ($ai.WebSearch) { 'On' } else { 'Off' }))
         & $add ('| Installer technology | {0} |' -f (& $md $ai.InstallerTechnology))
         & $add ('| AI confidence | {0} |' -f (& $md $ai.Confidence))
         & $add ('| Skill version | {0} |' -f (& $md $ai.SkillVersion))
         & $add
+        if ($isFix -and (Get-SWPropertyValue $ai 'Diagnosis')) {
+            & $add ('The AI''s diagnosis of the earlier failure: {0}' -f (& $md (Get-SWPropertyValue $ai 'Diagnosis')))
+            & $add
+        }
         if ($ai.Reasoning) {
             & $add ('The AI''s reasoning: {0}' -f (& $md $ai.Reasoning))
             & $add
@@ -262,6 +278,64 @@ function ConvertTo-SWReportMarkdown {
             & $add ($line -replace '```', "'''")
         }
         & $add '```'
+        & $add
+        $sentEvidence = Get-SWPropertyValue $ai 'SentEvidence'
+        if ($isFix -and $sentEvidence) {
+            & $add 'With the switches tried and the evidence of the failed test (user and computer names replaced):'
+            & $add
+            & $add '<details><summary>Test evidence sent</summary>'
+            & $add
+            & $add '```json'
+            foreach ($line in (($sentEvidence | ConvertTo-Json -Depth 8) -split "`r?`n")) {
+                & $add ($line -replace '```', "'''")
+            }
+            & $add '```'
+            & $add
+            & $add '</details>'
+            & $add
+        }
+    }
+
+    $attempts = @(Get-SWPropertyValue $Metadata 'PreviousAttempts' | Where-Object { $_ })
+    if ($attempts.Count -gt 0) {
+        & $add '## Earlier attempts'
+        & $add
+        & $add 'These switches were tested for this installer before and failed. Their test runs are kept in the `Tests` folder.'
+        & $add
+        & $add '| # | Switches from | Install switches | Uninstall switches | Result |'
+        & $add '|---|---|---|---|---|'
+        foreach ($attempt in $attempts) {
+            $from = [string](Get-SWPropertyValue $attempt 'SwitchesSource')
+            $attemptAI = Get-SWPropertyValue $attempt 'AI'
+            if ($from -eq 'AI' -and $attemptAI) {
+                $from = 'AI {0} ({1})' -f $(if ([string](Get-SWPropertyValue $attemptAI 'Purpose') -eq 'Fix') { 'fix' } else { 'research' }), (Get-SWPropertyValue $attemptAI 'Model')
+            }
+            elseif ($from -eq 'User') {
+                $from = 'You'
+            }
+            elseif ($from -eq 'Rules') {
+                $from = 'Silentwrap rules'
+            }
+            $outcome = 'Failed'
+            if ([bool](Get-SWPropertyValue $attempt 'Passed')) {
+                $outcome = 'Passed'
+            }
+            $why = @(Get-SWPropertyValue $attempt 'Failures' | Where-Object { $_ }) -join ' '
+            if ($why) {
+                $outcome = '{0}: {1}' -f $outcome, $why
+            }
+            $uninstallText = 'the registered uninstaller as it is'
+            if (Get-SWPropertyValue $attempt 'UninstallArguments') {
+                $uninstallText = '`{0}`' -f (& $codeSpan (Get-SWPropertyValue $attempt 'UninstallArguments'))
+            }
+            & $add ('| {0} | {1} | `{2}` | {3} | {4} |' -f (& $md (Get-SWPropertyValue $attempt 'Attempt')), (& $md $from), (& $codeSpan (Get-SWPropertyValue $attempt 'InstallArguments')), $uninstallText, (& $md $outcome))
+        }
+        & $add
+        foreach ($attempt in $attempts) {
+            foreach ($runPath in @(Get-SWPropertyValue $attempt 'RunPaths' | Where-Object { $_ })) {
+                & $add ('- Attempt {0} run: `{1}`' -f (& $md (Get-SWPropertyValue $attempt 'Attempt')), (& $codeSpan $runPath))
+            }
+        }
         & $add
     }
 

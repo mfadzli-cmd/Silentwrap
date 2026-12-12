@@ -20,6 +20,7 @@
         'Get-SWAISuggestion'
         'Get-SWAIConfiguration'
         'Set-SWAIConfiguration'
+        'Get-SWAIFixSuggestion'
     )
     CmdletsToExport      = @()
     VariablesToExport    = @()
