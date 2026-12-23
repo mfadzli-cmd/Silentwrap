@@ -49,5 +49,8 @@ jobs:
       - name: Build
         run: cargo build --release --locked
 
+      - name: Check that every catalog address can be reached
+        run: ./target/release/silentwrap.exe check
+
       - name: Package, install and uninstall every catalog app
         run: ./build/Test-RustEndToEnd.ps1 -Silentwrap target/release/silentwrap.exe

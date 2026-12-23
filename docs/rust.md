@@ -11,6 +11,7 @@ cargo run -- list
 cargo run -- make notepad-plus-plus --for intune
 cargo run -- make notepad-plus-plus --for sccm
 cargo run -- make notepad-plus-plus --for folder
+cargo run -- check
 ```
 
 | Option | What it does |
@@ -19,6 +20,14 @@ cargo run -- make notepad-plus-plus --for folder
 | `--file INSTALLER` | Uses an installer you already have. It must be exactly the file in the catalog. |
 | `--option ID` | Turns on one of the app's options, as shown by `list`. |
 | `--everyone` | Also installs the app on PCs that don't have it. |
+
+## If a download is blocked
+
+`check` tries every address the apps need, without downloading the apps. When `check` or `make` finds one that's blocked, it says how: a name that can't be found, a cut connection, a proxy that wants a password, a refusal, or a certificate this PC doesn't trust. Then it writes the request to send to your security team, with the addresses, the port and the file's SHA-256.
+
+You don't have to wait for them. Download the installer on any PC and pass it with `--file`.
+
+Silentwrap uses the proxy set in Windows and offers it your Windows account. It never asks for a password, so a proxy that only takes a typed one counts as blocked.
 
 ## What a package holds
 

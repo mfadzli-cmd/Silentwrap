@@ -5,7 +5,7 @@ use std::process::ExitCode;
 use clap::{Parser, Subcommand, ValueEnum};
 use silentwrap_core::catalog::{App, Catalog};
 use silentwrap_core::package::{self, Audience, Choices, Target};
-use silentwrap_core::{download, intunewin};
+use silentwrap_core::{download, intunewin, network};
 
 /// Patch the apps Windows Update doesn't, with Intune, SCCM or any other tool.
 #[derive(Parser)]
@@ -38,6 +38,11 @@ enum Command {
         /// Also install the app on PCs that don't have it
         #[arg(long)]
         everyone: bool,
+    },
+    /// Check that this PC can reach every address the apps need
+    Check {
+        /// Ids of the apps to check. Without any, checks all of them
+        apps: Vec<String>,
     },
     /// Check an .intunewin file and unpack it
     Unpack { package: PathBuf, folder: PathBuf },
@@ -83,12 +88,10 @@ fn run(command: Command) -> Result<(), Box<dyn std::error::Error>> {
             options,
             everyone,
         } => {
-            let app = catalog.find(&app).ok_or_else(|| {
-                format!("Silentwrap doesn't support '{app}' yet. See: silentwrap list")
-            })?;
+            let app = find(&catalog, &app)?;
             let installer = match file {
                 Some(file) => file,
-                None => get(app)?,
+                None => get(app).map_err(|e| explain(app, &e))?,
             };
             let choices = Choices {
                 options,
@@ -111,12 +114,83 @@ fn run(command: Command) -> Result<(), Box<dyn std::error::Error>> {
                 folder.display()
             );
         }
+        Command::Check { apps } => check(&catalog, &apps)?,
         Command::Unpack { package, folder } => {
             intunewin::extract(&package, &folder)?;
             println!("The package is valid. Unpacked to {}", folder.display());
         }
     }
     Ok(())
+}
+
+fn find<'a>(catalog: &'a Catalog, id: &str) -> Result<&'a App, String> {
+    catalog
+        .find(id)
+        .ok_or_else(|| format!("Silentwrap doesn't support '{id}' yet. See: silentwrap list"))
+}
+
+/// What happened, and the two ways on when the network could be the cause.
+fn explain(app: &App, error: &download::DownloadError) -> String {
+    if !error.may_be_blocked() {
+        return error.to_string();
+    }
+    format!(
+        "{error}\n\nYou can:\n\n\
+         1. Download it yourself, on any PC, and run the same command with --file:\n   {}\n\n\
+         2. Send this to your security team:\n\n{}",
+        app.installer.url,
+        network::request(&[app], &[error])
+    )
+}
+
+fn check(catalog: &Catalog, ids: &[String]) -> Result<(), String> {
+    let apps: Vec<&App> = if ids.is_empty() {
+        catalog.apps.iter().collect()
+    } else {
+        ids.iter()
+            .map(|id| find(catalog, id))
+            .collect::<Result<_, _>>()?
+    };
+    let addresses = network::check(&apps);
+    let mut problems = Vec::new();
+    for address in &addresses {
+        let needed_for = address.needed_for.join(", ");
+        match &address.result {
+            Ok(()) => println!("OK       {}  ({needed_for})", address.host),
+            Err(e) => {
+                println!("Problem  {}  ({needed_for})\n         {e}", address.host);
+                problems.push(e);
+            }
+        }
+    }
+    if problems.is_empty() {
+        println!("\nThis PC can reach every address.");
+        return Ok(());
+    }
+    let blocked: Vec<_> = problems
+        .iter()
+        .copied()
+        .filter(|e| e.may_be_blocked())
+        .collect();
+    if !blocked.is_empty() {
+        let affected: Vec<_> = apps
+            .into_iter()
+            .filter(|app| {
+                blocked
+                    .iter()
+                    .any(|e| app.installer.hosts.contains(&e.host))
+            })
+            .collect();
+        println!(
+            "\nSend this to your security team:\n\n{}",
+            network::request(&affected, &blocked)
+        );
+    }
+    Err(format!(
+        "{} of {} addresses had a problem.",
+        problems.len(),
+        addresses.len()
+    ))
 }
 
 fn get(app: &App) -> Result<PathBuf, download::DownloadError> {

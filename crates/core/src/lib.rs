@@ -8,6 +8,7 @@ pub mod commands;
 pub mod download;
 mod http;
 pub mod intunewin;
+pub mod network;
 pub mod package;
 mod report;
 mod sccm;

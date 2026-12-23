@@ -21,14 +21,31 @@ pub enum Failure {
     Write(io::Error),
 }
 
+/// Gets files over https.
+#[derive(Default)]
+pub struct Client {
+    /// "host:port" of a proxy to use in place of the system's. Only tests set it.
+    proxy: Option<String>,
+}
+
 /// Receives the body in pieces. The second value is the full size, if known.
 pub type Sink<'a> = dyn FnMut(&[u8], Option<u64>) -> io::Result<()> + 'a;
 
-#[cfg(windows)]
-pub use windows::get;
-
-#[cfg(not(windows))]
-pub use other::get;
+impl Client {
+    /// `host` has no port; `path` starts with a slash and includes the query.
+    /// Without a `sink`, the body isn't read.
+    pub fn get(
+        &self,
+        host: &str,
+        path: &str,
+        sink: Option<&mut Sink>,
+    ) -> Result<Response, Failure> {
+        #[cfg(windows)]
+        return windows::get(self.proxy.as_deref(), host, path, sink);
+        #[cfg(not(windows))]
+        return other::get(self.proxy.as_deref(), host, path, sink);
+    }
+}
 
 #[cfg(windows)]
 mod windows {
@@ -59,9 +76,14 @@ mod windows {
         }
     }
 
-    /// `host` has no port; `path` starts with a slash and includes the query.
-    pub fn get(host: &str, path: &str, sink: &mut Sink) -> Result<Response, Failure> {
+    pub fn get(
+        proxy: Option<&str>,
+        host: &str,
+        path: &str,
+        sink: Option<&mut Sink>,
+    ) -> Result<Response, Failure> {
         let agent = wide(concat!("Silentwrap/", env!("CARGO_PKG_VERSION")));
+        let proxy = proxy.map(wide);
         let (host, path) = (wide(host), wide(path));
 
         // SAFETY: every string is null-terminated and outlives the calls, every
@@ -70,8 +92,11 @@ mod windows {
         unsafe {
             let session = Handle::new(WinHttpOpen(
                 agent.as_ptr(),
-                WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
-                null(),
+                match proxy {
+                    Some(_) => WINHTTP_ACCESS_TYPE_NAMED_PROXY,
+                    None => WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+                },
+                proxy.as_ref().map_or(null(), |p| p.as_ptr()),
                 null(),
                 0,
             ))?;
@@ -88,20 +113,27 @@ mod windows {
                 null(),
                 WINHTTP_FLAG_SECURE,
             ))?;
-            let policy = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
-            check(WinHttpSetOption(
+            check(set_option(
                 request.0,
                 WINHTTP_OPTION_REDIRECT_POLICY,
-                (&raw const policy).cast(),
-                size_of_val(&policy) as u32,
+                WINHTTP_OPTION_REDIRECT_POLICY_NEVER,
             ))?;
-            check(WinHttpSendRequest(request.0, null(), 0, null(), 0, 0, 0))?;
-            check(WinHttpReceiveResponse(request.0, null_mut()))?;
+            // Lets the company proxy, and no website, know who is signed in to
+            // Windows. Older versions of Windows don't have this setting; they
+            // report a proxy that needs a sign-in like any other.
+            set_option(
+                request.0,
+                WINHTTP_OPTION_AUTOLOGON_POLICY,
+                WINHTTP_AUTOLOGON_SECURITY_LEVEL_PROXY_ONLY,
+            );
 
-            let status = header(request.0, WINHTTP_QUERY_STATUS_CODE)
-                .and_then(|s| s.parse().ok())
-                .ok_or_else(|| Failure::Other("the answer had no status".into()))?;
-            if status == 200 {
+            let mut status = send(request.0)?;
+            if status == 407 && use_windows_account(request.0) {
+                status = send(request.0)?;
+            }
+            if status == 200
+                && let Some(sink) = sink
+            {
                 let size =
                     header(request.0, WINHTTP_QUERY_CONTENT_LENGTH).and_then(|s| s.parse().ok());
                 let mut buffer = vec![0u8; 64 * 1024];
@@ -123,6 +155,63 @@ mod windows {
                 status,
                 location: header(request.0, WINHTTP_QUERY_LOCATION),
             })
+        }
+    }
+
+    /// Sends the request and returns the answer's status.
+    ///
+    /// SAFETY: `request` must be an open request handle.
+    unsafe fn send(request: *mut c_void) -> Result<u16, Failure> {
+        // Signing in to a proxy can take a few rounds.
+        for _ in 0..5 {
+            let ok = unsafe {
+                WinHttpSendRequest(request, null(), 0, null(), 0, 0, 0) != 0
+                    && WinHttpReceiveResponse(request, null_mut()) != 0
+            };
+            if ok {
+                return unsafe { header(request, WINHTTP_QUERY_STATUS_CODE) }
+                    .and_then(|s| s.parse().ok())
+                    .ok_or_else(|| Failure::Other("the answer had no status".into()));
+            }
+            // SAFETY: always safe to call.
+            if unsafe { GetLastError() } != ERROR_WINHTTP_RESEND_REQUEST {
+                return Err(last_error());
+            }
+        }
+        Err(Failure::Other("the proxy sign-in didn't finish".into()))
+    }
+
+    /// Offers the signed-in Windows account to the proxy that just answered 407.
+    /// Returns false if the proxy only takes a typed user name and password.
+    ///
+    /// SAFETY: `request` must be a request handle that has received a response.
+    unsafe fn use_windows_account(request: *mut c_void) -> bool {
+        let (mut supported, mut first, mut target) = (0u32, 0u32, 0u32);
+        unsafe {
+            if WinHttpQueryAuthSchemes(request, &mut supported, &mut first, &mut target) == 0
+                || target != WINHTTP_AUTH_TARGET_PROXY
+            {
+                return false;
+            }
+            let scheme = [WINHTTP_AUTH_SCHEME_NEGOTIATE, WINHTTP_AUTH_SCHEME_NTLM]
+                .into_iter()
+                .find(|scheme| supported & scheme != 0);
+            // No name and no password means the current Windows account.
+            scheme.is_some_and(|scheme| {
+                WinHttpSetCredentials(request, target, scheme, null(), null(), null_mut()) != 0
+            })
+        }
+    }
+
+    /// SAFETY: `handle` must be an open WinHTTP handle.
+    unsafe fn set_option(handle: *mut c_void, option: u32, value: u32) -> i32 {
+        unsafe {
+            WinHttpSetOption(
+                handle,
+                option,
+                (&raw const value).cast(),
+                size_of_val(&value) as u32,
+            )
         }
     }
 
@@ -178,34 +267,56 @@ mod windows {
 
 #[cfg(not(windows))]
 mod other {
-    use std::io::Read;
+    use std::io::{self, Read};
+    use std::time::Duration;
 
     use super::{Failure, Response, Sink};
 
-    pub fn get(host: &str, path: &str, sink: &mut Sink) -> Result<Response, Failure> {
-        let agent = ureq::Agent::config_builder()
+    pub fn get(
+        proxy: Option<&str>,
+        host: &str,
+        path: &str,
+        sink: Option<&mut Sink>,
+    ) -> Result<Response, Failure> {
+        let mut config = ureq::Agent::config_builder()
             .http_status_as_error(false)
             .max_redirects(0)
+            .timeout_connect(Some(Duration::from_secs(15)))
             .tls_config(
                 ureq::tls::TlsConfig::builder()
                     .root_certs(ureq::tls::RootCerts::PlatformVerifier)
                     .build(),
-            )
-            .build()
-            .new_agent();
-        let mut answer =
-            agent
-                .get(format!("https://{host}{path}"))
-                .call()
-                .map_err(|e| match e {
-                    ureq::Error::HostNotFound => Failure::NameNotFound(0),
-                    ureq::Error::Io(_)
-                    | ureq::Error::ConnectionFailed
-                    | ureq::Error::Timeout(_)
-                    | ureq::Error::ConnectProxyFailed(_) => Failure::CannotConnect(0),
-                    ureq::Error::Tls(_) | ureq::Error::Rustls(_) => Failure::Certificate(0),
-                    e => Failure::Other(e.to_string()),
-                })?;
+            );
+        if let Some(proxy) = proxy {
+            let proxy = ureq::Proxy::new(&format!("http://{proxy}"))
+                .map_err(|e| Failure::Other(e.to_string()))?;
+            config = config.proxy(Some(proxy));
+        }
+        let agent = config.build().new_agent();
+        let mut answer = match agent.get(format!("https://{host}{path}")).call() {
+            Ok(answer) => answer,
+            Err(ureq::Error::ConnectProxyFailed(reason)) => {
+                // "proxy server responded 407/407"
+                return match reason.rsplit('/').next().and_then(|s| s.parse().ok()) {
+                    Some(status) => Ok(Response {
+                        status,
+                        location: None,
+                    }),
+                    None => Err(Failure::CannotConnect(0)),
+                };
+            }
+            Err(ureq::Error::HostNotFound) => return Err(Failure::NameNotFound(0)),
+            Err(ureq::Error::Io(e)) if e.kind() == io::ErrorKind::InvalidData => {
+                return Err(Failure::Certificate(0));
+            }
+            Err(ureq::Error::Tls(_) | ureq::Error::Rustls(_)) => {
+                return Err(Failure::Certificate(0));
+            }
+            Err(ureq::Error::Io(_) | ureq::Error::ConnectionFailed | ureq::Error::Timeout(_)) => {
+                return Err(Failure::CannotConnect(0));
+            }
+            Err(e) => return Err(Failure::Other(e.to_string())),
+        };
 
         let status = answer.status().as_u16();
         let header = |name: &str| {
@@ -217,7 +328,9 @@ mod other {
         };
         let location = header("location");
         let size = header("content-length").and_then(|s| s.parse().ok());
-        if status == 200 {
+        if status == 200
+            && let Some(sink) = sink
+        {
             let mut body = answer.body_mut().as_reader();
             let mut buffer = vec![0u8; 64 * 1024];
             loop {
@@ -231,5 +344,99 @@ mod other {
             }
         }
         Ok(Response { status, location })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::{TcpListener, TcpStream};
+    use std::sync::Arc;
+    use std::thread;
+
+    use super::*;
+
+    /// A pretend company proxy that does `answer` to every connection.
+    fn behind_a_proxy(answer: impl Fn(TcpStream) + Send + 'static) -> Client {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let proxy = listener.local_addr().unwrap().to_string();
+        thread::spawn(move || {
+            for connection in listener.incoming() {
+                let connection = connection.unwrap();
+                // The CONNECT request, up to its empty line.
+                let mut lines = BufReader::new(connection.try_clone().unwrap()).lines();
+                while lines.next().is_some_and(|l| l.is_ok_and(|l| !l.is_empty())) {}
+                answer(connection);
+            }
+        });
+        Client { proxy: Some(proxy) }
+    }
+
+    fn says(answer: &'static str) -> impl Fn(TcpStream) {
+        move |mut connection| {
+            let _ = connection.write_all(answer.as_bytes());
+        }
+    }
+
+    fn get(client: &Client) -> Result<Response, Failure> {
+        client.get("vendor.example", "/app.exe", None)
+    }
+
+    #[test]
+    fn a_proxy_that_wants_a_password() {
+        let client = behind_a_proxy(says(
+            "HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm=\"x\"\r\nContent-Length: 0\r\n\r\n",
+        ));
+        assert_eq!(get(&client).unwrap().status, 407);
+    }
+
+    #[test]
+    fn a_proxy_that_refuses_the_address() {
+        let client = behind_a_proxy(says(
+            "HTTP/1.1 403 Forbidden\r\nContent-Length: 7\r\n\r\nBlocked",
+        ));
+        assert_eq!(get(&client).unwrap().status, 403);
+    }
+
+    #[test]
+    fn a_firewall_that_cuts_the_connection() {
+        let client = behind_a_proxy(drop);
+        assert!(matches!(get(&client), Err(Failure::CannotConnect(_))));
+    }
+
+    #[test]
+    fn nothing_listens() {
+        let free = TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap();
+        let client = Client {
+            proxy: Some(free.to_string()),
+        };
+        assert!(matches!(get(&client), Err(Failure::CannotConnect(_))));
+    }
+
+    #[test]
+    fn security_inspection_with_a_certificate_windows_does_not_trust() {
+        let made = rcgen::generate_simple_self_signed(["vendor.example".to_owned()]).unwrap();
+        let key = rustls::pki_types::PrivatePkcs8KeyDer::from(made.signing_key.serialize_der());
+        let config = rustls::ServerConfig::builder_with_provider(Arc::new(
+            rustls::crypto::aws_lc_rs::default_provider(),
+        ))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(vec![made.cert.der().clone()], key.into())
+        .unwrap();
+        let config = Arc::new(config);
+
+        let client = behind_a_proxy(move |mut connection| {
+            let _ = connection.write_all(b"HTTP/1.1 200 Connection established\r\n\r\n");
+            let mut tls = rustls::ServerConnection::new(config.clone()).unwrap();
+            // The client hangs up when it sees the certificate.
+            let _ = rustls::Stream::new(&mut tls, &mut connection).read(&mut [0; 16]);
+        });
+        let result = get(&client).map(|r| r.status);
+        assert!(matches!(result, Err(Failure::Certificate(_))), "{result:?}");
     }
 }

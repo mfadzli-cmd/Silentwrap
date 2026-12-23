@@ -7,6 +7,8 @@ Silentwrap is being rewritten in Rust, as one program that turns a tested catalo
 - `silentwrap make` downloads an app, checks it against the catalog, and makes a `.intunewin` file with its settings, an SCCM source folder with a script that creates the application, or a plain folder. So far the catalog has Notepad++.
 - Packages hold the vendor's installer and two short batch files. They need no PowerShell on the PCs being patched.
 - By default a package only updates PCs that already have the app. `--everyone` also installs it where it's missing.
+- `silentwrap check` tries every address the apps need. When a download is blocked, Silentwrap says how, writes the request to send to your security team, and lets you use a file you downloaded yourself.
+- Company proxies that accept your Windows account need no setup.
 
 ## 0.1.0 (not yet tagged)
 

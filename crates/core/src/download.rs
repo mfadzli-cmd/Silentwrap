@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use sha2::{Digest, Sha256};
 
 use crate::catalog::App;
-use crate::http::{self, Failure, Response, Sink};
+use crate::http::{Client, Failure, Response, Sink};
 
 const MAX_REDIRECTS: usize = 8;
 
@@ -42,6 +42,38 @@ pub enum Problem {
     Other(String),
 }
 
+impl DownloadError {
+    /// Whether the network could be the cause, so that asking the security team
+    /// for access, or for the file, makes sense.
+    pub fn may_be_blocked(&self) -> bool {
+        match self.problem {
+            Problem::NameNotFound
+            | Problem::CannotConnect
+            | Problem::ProxySignIn
+            | Problem::Refused(_)
+            | Problem::Certificate => true,
+            // Many networks answer with a "this is blocked" page.
+            Problem::WrongFile(_) => !self.host.is_empty(),
+            Problem::Status(_) | Problem::Disk(_) | Problem::Other(_) => false,
+        }
+    }
+
+    pub(crate) fn from_failure(failure: Failure, host: &str) -> Self {
+        let (problem, code) = match failure {
+            Failure::NameNotFound(code) => (Problem::NameNotFound, Some(code)),
+            Failure::CannotConnect(code) => (Problem::CannotConnect, Some(code)),
+            Failure::Certificate(code) => (Problem::Certificate, Some(code)),
+            Failure::Other(text) => (Problem::Other(text), None),
+            Failure::Write(e) => (Problem::Disk(e), None),
+        };
+        Self {
+            problem,
+            host: host.to_owned(),
+            code,
+        }
+    }
+}
+
 impl fmt::Display for DownloadError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let host = &self.host;
@@ -51,7 +83,10 @@ impl fmt::Display for DownloadError {
                 f,
                 "The connection to {host} (port 443) looks blocked. A firewall or proxy usually causes this."
             ),
-            Problem::ProxySignIn => write!(f, "Your proxy needs you to sign in to reach {host}."),
+            Problem::ProxySignIn => write!(
+                f,
+                "The proxy asked for a user name and password before it would open {host}."
+            ),
             Problem::Refused(status) => {
                 write!(f, "The download from {host} was refused (status {status}).")
             }
@@ -62,6 +97,10 @@ impl fmt::Display for DownloadError {
             Problem::Status(status) => {
                 write!(f, "{host} didn't send the file (status {status}).")
             }
+            Problem::WrongFile(sha256) if !host.is_empty() => write!(
+                f,
+                "What came from {host} isn't the file we tested, so it wasn't used. Your network may have replaced it, or the vendor changed it. Its SHA-256 is {sha256}."
+            ),
             Problem::WrongFile(sha256) => write!(
                 f,
                 "This isn't the file we tested, so it wasn't used. Its SHA-256 is {sha256}."
@@ -87,8 +126,9 @@ pub fn download(
     folder: &Path,
     progress: &mut dyn FnMut(u64, Option<u64>),
 ) -> Result<PathBuf, DownloadError> {
+    let client = Client::default();
     fetch(app, folder, progress, &mut |host, path, sink| {
-        http::get(host, path, sink)
+        client.get(host, path, Some(sink))
     })
 }
 
@@ -146,13 +186,7 @@ fn fetch(
             progress(done, size);
             partial.write_all(bytes)
         })
-        .map_err(|failure| match failure {
-            Failure::NameNotFound(code) => error(Problem::NameNotFound, Some(code)),
-            Failure::CannotConnect(code) => error(Problem::CannotConnect, Some(code)),
-            Failure::Certificate(code) => error(Problem::Certificate, Some(code)),
-            Failure::Other(text) => error(Problem::Other(text), None),
-            Failure::Write(e) => disk(e),
-        })?;
+        .map_err(|failure| DownloadError::from_failure(failure, host))?;
 
         match (answer.status, answer.location) {
             (200, _) => {
@@ -194,7 +228,7 @@ fn check_hash(app: &App, sha: Sha256, host: &str) -> Result<(), DownloadError> {
 }
 
 /// Splits an https address into its host and the rest. Only port 443 is used.
-fn split(url: &str) -> Result<(&str, &str), DownloadError> {
+pub(crate) fn split(url: &str) -> Result<(&str, &str), DownloadError> {
     let parts = url.strip_prefix("https://").map(|rest| {
         let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
         rest.split_at(end)
