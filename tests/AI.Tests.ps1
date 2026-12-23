@@ -89,6 +89,26 @@ Describe 'Get-SWAIConfiguration and Set-SWAIConfiguration' {
         Test-Path -LiteralPath $file | Should -BeFalse
     }
 
+    It 'uses Google Gemini with its default model and a key from the environment' {
+        $env:SILENTWRAP_GEMINI_KEY = 'AIzaTest0123456789abcdefghijklmn'
+        try {
+            $configuration = Set-SWAIConfiguration -Provider Gemini
+            $configuration.Enabled | Should -BeTrue
+            $configuration.ProviderName | Should -Be 'Google Gemini'
+            $configuration.Model | Should -Be 'gemini-4-argon'
+            $configuration.KeySource | Should -Match 'SILENTWRAP_GEMINI_KEY'
+        }
+        finally {
+            $env:SILENTWRAP_GEMINI_KEY = $null
+        }
+    }
+
+    It 'refuses a key pasted under the wrong provider' {
+        $secure = ConvertTo-SecureString -String 'AIzaTest0123456789abcdefghijklmn' -AsPlainText -Force
+        { Set-SWAIConfiguration -Provider Anthropic -ApiKey $secure -ErrorAction Stop } | Should -Throw '*key for Google Gemini, not for Anthropic*-Provider Gemini*'
+        (Get-SWAIConfiguration).Provider | Should -Be 'None'
+    }
+
     It 'turns AI assist off' {
         $env:SILENTWRAP_ANTHROPIC_KEY = $testKey
         Set-SWAIConfiguration -Provider Anthropic | Out-Null
@@ -219,6 +239,57 @@ Describe 'Invoke-SWAIRequest' {
                 $Uri -eq 'https://api.openai.com/v1/responses' -and $Headers['Authorization'] -eq 'Bearer k' -and -not $Body.Contains('tools')
             }
         }
+    }
+
+    It 'calls Gemini generateContent with Google Search grounding, and collects its sources' {
+        $result = InModuleScope Silentwrap {
+            Mock Invoke-SWAIHttp {
+                [pscustomobject]@{
+                    modelVersion = 'gemini-4-argon'
+                    candidates   = @([pscustomobject]@{
+                            finishReason      = 'STOP'
+                            content           = [pscustomobject]@{ role = 'model'; parts = @(
+                                    [pscustomobject]@{ text = 'thinking'; thought = $true }
+                                    [pscustomobject]@{ text = '{"found":true,"installArguments":"/S"}' }
+                                ) }
+                            groundingMetadata = [pscustomobject]@{ groundingChunks = @([pscustomobject]@{ web = [pscustomobject]@{ uri = 'https://docs.example/vlc'; title = 'example' } }) }
+                        })
+                }
+            }
+            $configuration = [pscustomobject]@{ Provider = 'Gemini'; Model = 'gemini-4-argon'; Endpoint = ''; WebSearch = $true }
+            $answer = Invoke-SWAIRequest -Configuration $configuration -Key 'k' -System 's' -Prompt 'p'
+            Should -Invoke Invoke-SWAIHttp -Times 1 -Exactly -ParameterFilter {
+                $Uri -eq 'https://generativelanguage.googleapis.com/v1beta/models/gemini-4-argon:generateContent' -and
+                $Headers['x-goog-api-key'] -eq 'k' -and $Body.systemInstruction.parts[0].text -eq 's' -and
+                $Body.contents[0].parts[0].text -eq 'p' -and $Body.tools[0].ContainsKey('google_search')
+            }
+            $answer
+        }
+        $result.Text | Should -BeExactly '{"found":true,"installArguments":"/S"}'
+        $result.Model | Should -Be 'gemini-4-argon'
+        $result.Sources | Should -Contain 'https://docs.example/vlc'
+    }
+
+    It 'reports a Gemini answer that was blocked' {
+        InModuleScope Silentwrap {
+            Mock Invoke-SWAIHttp { [pscustomobject]@{ promptFeedback = [pscustomobject]@{ blockReason = 'SAFETY' } } }
+            $configuration = [pscustomobject]@{ Provider = 'Gemini'; Model = 'gemini-4-argon'; Endpoint = ''; WebSearch = $false }
+            { Invoke-SWAIRequest -Configuration $configuration -Key 'k' -System 's' -Prompt 'p' } | Should -Throw '*declined*SAFETY*'
+            Should -Invoke Invoke-SWAIHttp -Times 1 -Exactly -ParameterFilter { -not $Body.Contains('tools') }
+        }
+    }
+
+    It 'redacts a Google API key' {
+        InModuleScope Silentwrap { Hide-SWSecret -Text 'bad key AIzaSyA1234567890abcdefghijklmnop' -Secret '' } | Should -Be 'bad key [redacted]'
+    }
+
+    It 'guesses the provider of <Key>' -ForEach @(
+        @{ Key = 'sk-ant-api03-abc'; Provider = 'Anthropic' }
+        @{ Key = 'sk-proj-abc'; Provider = 'OpenAI' }
+        @{ Key = ' AIzaSyAbc'; Provider = 'Gemini' }
+        @{ Key = '0123456789abcdef'; Provider = $null }
+    ) {
+        InModuleScope Silentwrap -Parameters @{ Key = $Key } { Get-SWAIKeyProvider -Key $Key } | Should -Be $Provider
     }
 
     It 'keeps the key out of error messages' {

@@ -103,7 +103,11 @@ Describe 'ConvertTo-SWGuiRunParameter' {
         }
         $unknown = [pscustomobject]@{
             Path = 'C:\Installers\vendor.exe'; InstallerType = 'Unknown'; ProductName = 'vendor'; Publisher = $null
-            ProductVersion = $null; InstallArguments = $null; UninstallArguments = $null
+            ProductVersion = '1.0'; InstallArguments = $null; UninstallArguments = $null
+        }
+        $noVersion = [pscustomobject]@{
+            Path = 'C:\Installers\vendor-setup.exe'; InstallerType = 'Nsis'; ProductName = 'vendor-setup'; Publisher = $null
+            ProductVersion = $null; InstallArguments = '/S'; UninstallArguments = '/S'
         }
         $msi = [pscustomobject]@{
             Path = 'C:\Installers\app.msi'; InstallerType = 'Msi'; ProductName = 'App'; Publisher = 'Fabrikam'
@@ -219,6 +223,25 @@ Describe 'ConvertTo-SWGuiRunParameter' {
             ConvertTo-SWGuiRunParameter -InstallerInfo $Info -Form @{ OutputPath = 'C:\Packages'; AIFix = $true }
         }
         $parameters.ContainsKey('AIFix') | Should -BeFalse
+    }
+
+    It 'asks for the version in plain words when the installer has none' {
+        $result = InModuleScope Silentwrap -Parameters @{ Info = $noVersion } {
+            $problems = $null
+            $parameters = ConvertTo-SWGuiRunParameter -InstallerInfo $Info -Form @{ OutputPath = 'C:\Packages'; AppVersion = ' '; InstallArguments = '/S'; UninstallArguments = '/S' } -ErrorAction SilentlyContinue -ErrorVariable problems
+            [pscustomobject]@{ Parameters = $parameters; Problems = @($problems | ForEach-Object { $_.ToString() }) }
+        }
+        $result.Parameters | Should -BeNullOrEmpty
+        $result.Problems[0] | Should -Match 'could not find a version in vendor-setup\.exe'
+        $result.Problems[0] | Should -Match 'Version box'
+        $result.Problems[0] | Should -Not -Match 'ErrorActionPreference'
+    }
+
+    It 'passes the version typed for an installer that has none' {
+        $parameters = InModuleScope Silentwrap -Parameters @{ Info = $noVersion } {
+            ConvertTo-SWGuiRunParameter -InstallerInfo $Info -Form @{ OutputPath = 'C:\Packages'; AppVersion = '3.0.24'; InstallArguments = '/S'; UninstallArguments = '/S' }
+        }
+        $parameters.AppVersion | Should -Be '3.0.24'
     }
 
     It 'needs an output folder' {
@@ -345,9 +368,13 @@ Describe 'The Silentwrap window' {
             Get-Content -LiteralPath (Join-Path $PSScriptRoot '../Silentwrap/Public/Show-Silentwrap.ps1') -Raw
             Get-Content -LiteralPath (Join-Path $PSScriptRoot '../Silentwrap/Private/Invoke-SWGuiAction.ps1') -Raw
             Get-Content -LiteralPath (Join-Path $PSScriptRoot '../Silentwrap/Private/Invoke-SWGuiAI.ps1') -Raw
+            Get-Content -LiteralPath (Join-Path $PSScriptRoot '../Silentwrap/Private/Invoke-SWGuiCatalog.ps1') -Raw
+            Get-Content -LiteralPath (Join-Path $PSScriptRoot '../Silentwrap/Private/Invoke-SWGuiHome.ps1') -Raw
         ) -join "`n"
         $used = @([regex]::Matches($code, '(?:\$c|Controls)\.([A-Z]\w+)') | ForEach-Object { $_.Groups[1].Value }) +
             @([regex]::Matches($code, "'(\w+(?:Box|Button|Combo|Check))'") | ForEach-Object { $_.Groups[1].Value }) | Sort-Object -Unique
+        # CatalogCheck is a kind of task, not a control.
+        $used = @($used | Where-Object { $_ -ne 'CatalogCheck' })
 
         $used.Count | Should -BeGreaterThan 20
         foreach ($name in $used) {
@@ -355,7 +382,22 @@ Describe 'The Silentwrap window' {
         }
     }
 
-    It 'loads in WPF with every named control' -Skip:(-not ($IsWindows -or $PSVersionTable.PSEdition -eq 'Desktop')) {
+    It 'names in the Add to Intune XAML every control its code uses' {
+        [xml]$xaml = Get-Content -LiteralPath (Join-Path $PSScriptRoot '../Silentwrap/Gui/IntuneWindow.xaml') -Raw
+        $names = @($xaml.SelectNodes('//*') | ForEach-Object { $_.GetAttribute('Name', 'http://schemas.microsoft.com/winfx/2006/xaml') } | Where-Object { $_ })
+        $code = Get-Content -LiteralPath (Join-Path $PSScriptRoot '../Silentwrap/Private/Show-SWGuiIntuneWindow.ps1') -Raw
+        $used = @([regex]::Matches($code, '(?:\$c|Controls)\.(Intune\w+)') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
+
+        $used.Count | Should -BeGreaterThan 5
+        foreach ($name in $used) {
+            $names | Should -Contain $name -Because "the code uses the control '$name'"
+        }
+    }
+
+    It 'loads <File> in WPF with every named control' -Skip:(-not ($IsWindows -or $PSVersionTable.PSEdition -eq 'Desktop')) -ForEach @(
+        @{ File = 'MainWindow.xaml'; Controls = 80 }
+        @{ File = 'IntuneWindow.xaml'; Controls = 7 }
+    ) {
         # WPF needs an STA thread, which Pester's thread may not be.
         $manifest = Join-Path $PSScriptRoot '../Silentwrap/Silentwrap.psd1'
         $runspace = [runspacefactory]::CreateRunspace()
@@ -364,18 +406,19 @@ Describe 'The Silentwrap window' {
         $powershell = [powershell]::Create()
         $powershell.Runspace = $runspace
         [void]$powershell.AddScript({
-                param($ModulePath)
+                param($ModulePath, $File)
                 Import-Module -Name $ModulePath
                 & (Get-Module -Name Silentwrap) {
-                    $loaded = Import-SWGuiWindow
+                    param($File)
+                    $loaded = Import-SWGuiWindow -XamlPath (Join-Path -Path $script:SWModuleRoot -ChildPath ('Gui/' + $File))
                     [pscustomobject]@{
                         WindowType = $loaded.Window.GetType().FullName
                         Count      = $loaded.Controls.Count
                         Missing    = @($loaded.Controls.Keys | Where-Object { $null -eq $loaded.Controls[$_] })
                     }
                     $loaded.Window.Close()
-                }
-            }).AddArgument($manifest)
+                } $File
+            }).AddArgument($manifest).AddArgument($File)
         try {
             $result = $powershell.Invoke()
             $errors = @($powershell.Streams.Error)
@@ -386,11 +429,113 @@ Describe 'The Silentwrap window' {
         }
         $errors | Should -BeNullOrEmpty
         $result[0].WindowType | Should -Be 'System.Windows.Window'
-        $result[0].Count | Should -BeGreaterThan 20
+        $result[0].Count | Should -BeGreaterOrEqual $Controls
         $result[0].Missing | Should -BeNullOrEmpty
     }
 
     It 'says it needs Windows on other systems' -Skip:($IsWindows -or $PSVersionTable.PSEdition -eq 'Desktop') {
         { Show-Silentwrap -ErrorAction Stop } | Should -Throw '*needs Windows*'
+    }
+}
+
+Describe 'ConvertTo-SWFriendlyError' {
+    It 'removes the -ErrorAction Stop wrapper from <Kind>' -ForEach @(
+        @{ Kind = 'a text' }
+        @{ Kind = 'an exception' }
+    ) {
+        $text = InModuleScope Silentwrap -Parameters @{ Kind = $Kind } {
+            $wrapped = 'The running command stopped because the preference variable "ErrorActionPreference" or common parameter is set to Stop: No version was found.'
+            if ($Kind -eq 'a text') {
+                ConvertTo-SWFriendlyError -Text $wrapped
+            }
+            else {
+                ConvertTo-SWFriendlyError -Exception ([System.Exception]::new($wrapped))
+            }
+        }
+        $text | Should -BeExactly 'No version was found.'
+    }
+
+    It 'reads the original message of a stopped command' {
+        $text = InModuleScope Silentwrap {
+            try {
+                Write-Error -Message 'No version was found in ''vlc.exe''.' -ErrorAction Stop
+            }
+            catch {
+                $record = $_
+            }
+            ConvertTo-SWFriendlyError -Exception ([System.Management.Automation.ActionPreferenceStopException]::new($record))
+        }
+        $text | Should -BeExactly 'No version was found in ''vlc.exe''.'
+    }
+}
+
+Describe 'ConvertTo-SWSetupSummary' {
+    BeforeAll {
+        function New-SWTestCheck([hashtable]$Change = @{}) {
+            $status = [ordered]@{ 'PowerShell' = 'Pass'; 'Windows edition' = 'Pass'; 'Virtualization' = 'Pass'; 'Windows Sandbox' = 'Pass'; 'Running Sandbox' = 'Pass'; 'Execution policy' = 'Warning'; 'Network: GitHub' = 'Pass' }
+            foreach ($name in $Change.Keys) {
+                $status[$name] = $Change[$name]
+            }
+            foreach ($name in $status.Keys) {
+                [pscustomobject]@{ Check = $name; Status = $status[$name]; Detail = "$name detail."; Fix = "$name fix." }
+            }
+        }
+    }
+
+    It 'says <State> when <Case>' -ForEach @(
+        @{ Case = 'everything passes'; Change = @{}; State = 'Ready'; Title = '*is ready'; Button = $false }
+        @{ Case = 'the edition has no Sandbox'; Change = @{ 'Windows edition' = 'Fail'; 'Windows Sandbox' = 'Fail' }; State = 'Blocked'; Title = '*cannot run the test'; Button = $false }
+        @{ Case = 'virtualization is off'; Change = @{ 'Virtualization' = 'Fail'; 'Windows Sandbox' = 'Fail' }; State = 'Action'; Title = '*virtualization'; Button = $false }
+        @{ Case = 'the Sandbox feature is off'; Change = @{ 'Windows Sandbox' = 'Fail' }; State = 'Action'; Title = '*turn on Windows Sandbox'; Button = $true }
+        @{ Case = 'a Sandbox is open'; Change = @{ 'Running Sandbox' = 'Warning' }; State = 'Action'; Title = 'Close Windows Sandbox*'; Button = $false }
+        @{ Case = 'a download site is blocked'; Change = @{ 'Network: GitHub' = 'Warning' }; State = 'Action'; Title = '*cannot reach GitHub'; Button = $false }
+    ) {
+        $checks = @(New-SWTestCheck $Change)
+        $summary = InModuleScope Silentwrap -Parameters @{ Checks = $checks } { ConvertTo-SWSetupSummary -Check $Checks }
+        $summary.State | Should -Be $State
+        $summary.Title | Should -BeLike $Title
+        $summary.CanTurnOnSandbox | Should -Be $Button
+    }
+
+    It 'does not call this PC ready when the checks gave nothing' {
+        $summary = InModuleScope Silentwrap { ConvertTo-SWSetupSummary -Check @() }
+        $summary.State | Should -Be 'Unknown'
+    }
+}
+
+Describe 'ConvertTo-SWIntuneField' {
+    It 'lists a registry version rule with the field names of the Intune form' {
+        $app = '{ "displayName": "Contoso", "displayVersion": "2.0", "publisher": "", "installCommandLine": "i.exe", "uninstallCommandLine": "u.exe", "rules": [ { "@odata.type": "#microsoft.graph.win32LobAppRegistryRule", "check32BitOn64System": true, "keyPath": "HKLM\\Contoso", "valueName": "DisplayVersion", "operationType": "version", "comparisonValue": "2.0" } ] }' | ConvertFrom-Json
+        $fields = @(InModuleScope Silentwrap -Parameters @{ App = $app } { ConvertTo-SWIntuneField -IntuneApp $App })
+        $value = @{}
+        $fields | ForEach-Object { $value[$_.Label] = $_.Value }
+        $value['Name'] | Should -Be 'Contoso'
+        $value['Rule type'] | Should -Be 'Registry'
+        $value['Key path'] | Should -Be 'HKLM\Contoso'
+        $value['Detection method'] | Should -Be 'Version comparison'
+        $value['Value'] | Should -Be '2.0'
+        $value['Associated with a 32-bit app on 64-bit clients'] | Should -Be 'Yes'
+        $fields.Label | Should -Not -Contain 'Publisher' -Because 'an empty value has nothing to copy'
+    }
+
+    It 'lists an MSI rule by its product code' {
+        $app = '{ "displayName": "Contoso", "rules": [ { "@odata.type": "#microsoft.graph.win32LobAppProductCodeRule", "productCode": "{ABC}" } ] }' | ConvertFrom-Json
+        $fields = @(InModuleScope Silentwrap -Parameters @{ App = $app } { ConvertTo-SWIntuneField -IntuneApp $App })
+        ($fields | Where-Object { $_.Label -eq 'Rule type' }).Value | Should -Be 'MSI'
+        ($fields | Where-Object { $_.Label -eq 'MSI product code' }).Value | Should -Be '{ABC}'
+        $fields.Label | Should -Not -Contain 'Key path'
+    }
+}
+
+Describe 'Get-SWGuiExistingPackage' {
+    It 'finds the package this run would replace, and only a Silentwrap package' {
+        $output = Join-Path $fixtures ('existing-' + [guid]::NewGuid().ToString('N'))
+        $info = [pscustomobject]@{ ProductName = 'Contoso Editor'; ProductVersion = '1.0' }
+        New-Item -ItemType Directory -Path (Join-Path $output 'Contoso_Editor_1.0') -Force | Out-Null
+        InModuleScope Silentwrap -Parameters @{ Info = $info; Output = $output } { Get-SWGuiExistingPackage -InstallerInfo $Info -Parameters @{ OutputPath = $Output } } | Should -BeNullOrEmpty
+
+        Set-Content -LiteralPath (Join-Path $output 'Contoso_Editor_1.0/silentwrap.json') -Value '{}'
+        InModuleScope Silentwrap -Parameters @{ Info = $info; Output = $output } { Get-SWGuiExistingPackage -InstallerInfo $Info -Parameters @{ OutputPath = $Output } } | Should -Be (Join-Path $output 'Contoso_Editor_1.0')
+        InModuleScope Silentwrap -Parameters @{ Info = $info; Output = $output } { Get-SWGuiExistingPackage -InstallerInfo $Info -Parameters @{ OutputPath = $Output; AppVersion = '2.0' } } | Should -BeNullOrEmpty
     }
 }

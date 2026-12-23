@@ -46,7 +46,9 @@ Describe 'Detection of real installers' -Tag 'Integration' {
                 return
             }
             $result.ProductVersion | Should -Not -BeNullOrEmpty
-            $result.Publisher | Should -Not -BeNullOrEmpty
+            if (-not $_.ContainsKey('NoPublisher')) {
+                $result.Publisher | Should -Not -BeNullOrEmpty
+            }
             if ($_.ContainsKey('ExpectedVersion')) {
                 $result.ProductVersion | Should -BeExactly $_.ExpectedVersion
             }

@@ -21,6 +21,10 @@
         'Get-SWAIConfiguration'
         'Set-SWAIConfiguration'
         'Get-SWAIFixSuggestion'
+        'Get-SWCatalogApp'
+        'Get-SWCatalogInstaller'
+        'Save-SWCatalogInstaller'
+        'Get-SWInstalledApp'
     )
     CmdletsToExport      = @()
     VariablesToExport    = @()

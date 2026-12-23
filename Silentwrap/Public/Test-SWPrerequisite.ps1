@@ -80,6 +80,9 @@ function Test-SWPrerequisite {
         if ($edition.EditionId -like 'Core*') {
             & $new 'Windows edition' 'Fail' ('{0}. Windows Home does not include Windows Sandbox.' -f $name) 'Upgrade to Windows Pro, Enterprise or Education, or test on another PC.'
         }
+        elseif ($edition.EditionId -like 'Server*') {
+            & $new 'Windows edition' 'Fail' ('{0}. Windows Server does not include Windows Sandbox.' -f $name) 'Run the test on a PC with Windows 10 or 11 Pro, Enterprise or Education.'
+        }
         elseif ($edition.Build -gt 0 -and $edition.Build -lt 18305) {
             & $new 'Windows edition' 'Fail' ('{0}. Windows Sandbox needs build 18305 (Windows 10 1903) or later.' -f $name) 'Update Windows.'
         }

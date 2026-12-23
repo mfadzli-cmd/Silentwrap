@@ -63,6 +63,8 @@ jobs:
       - name: Detect real installers
         env:
           SILENTWRAP_TEST_CACHE: ${{ runner.temp }}\real-installers
+          # For the catalog's version lookups (60 an hour without a token).
+          GITHUB_TOKEN: ${{ github.token }}
         run: ./build/Invoke-Tests.ps1 -Tag Integration -CI
 
       - name: Upload test results
@@ -112,6 +114,53 @@ jobs:
             ${{ runner.temp }}/silentwrap-e2e/*/report.md
             ${{ runner.temp }}/silentwrap-e2e/*/intune.json
             ${{ runner.temp }}/silentwrap-e2e/*/Output/IntuneWinAppUtil.log
+          if-no-files-found: ignore
+
+  window:
+    # Builds the installer, installs it, uses the real window like a person
+    # would (it packages VLC with the Local test host) and uninstalls it.
+    name: Installer and window
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: powershell
+    env:
+      SILENTWRAP_DISPOSABLE_MACHINE: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Build SilentwrapSetup.exe
+        run: ./build/Build-Installer.ps1 -Verbose | Format-List
+
+      - name: Install it
+        run: |
+          $setup = Start-Process -FilePath .\out\SilentwrapSetup.exe -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait -PassThru
+          if ($setup.ExitCode -ne 0) { throw "The installer ended with exit code $($setup.ExitCode)." }
+          $shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'Silentwrap.lnk'
+          if (-not (Test-Path $shortcut)) { throw 'There is no Start menu shortcut.' }
+          "SHORTCUT=$shortcut" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Use the window
+        env:
+          SILENTWRAP_GITHUB_TOKEN: ${{ github.token }}
+        run: ./build/Invoke-GuiSmokeTest.ps1 -ShortcutPath $env:SHORTCUT -OutputPath (Join-Path $env:RUNNER_TEMP 'silentwrap-gui')
+
+      - name: Uninstall it
+        run: |
+          $folder = Join-Path $env:LOCALAPPDATA 'Programs\Silentwrap'
+          Start-Process -FilePath (Join-Path $folder 'unins000.exe') -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait
+          $deadline = (Get-Date).AddSeconds(30)
+          while (((Test-Path $folder) -or (Test-Path $env:SHORTCUT)) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 500 }
+          if ((Test-Path $folder) -or (Test-Path $env:SHORTCUT)) { throw 'The uninstaller left files behind.' }
+
+      - name: Upload the installer and screenshots
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: installer-and-screenshots
+          path: |
+            out/SilentwrapSetup.exe
+            ${{ runner.temp }}/silentwrap-gui/screenshots/
           if-no-files-found: ignore
 
   analyze:

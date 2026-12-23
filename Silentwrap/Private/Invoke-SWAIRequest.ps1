@@ -94,7 +94,8 @@ function Invoke-SWAIRequest {
     .DESCRIPTION
     Anthropic uses the Messages API, with the web search tool when web
     search is on. OpenAI and Azure OpenAI use the Responses API, with the
-    web_search tool when web search is on. The answer is the model's final
+    web_search tool when web search is on. Google Gemini uses
+    generateContent, with Grounding with Google Search when web search is on. The answer is the model's final
     text; Sources are the URLs the provider cited or searched.
 
     .PARAMETER Configuration
@@ -193,6 +194,48 @@ function Invoke-SWAIRequest {
                 }
             }
             $usedModel = [string]$answer.model
+        }
+        elseif ($provider -eq 'Gemini') {
+            if ($model -notmatch '^[A-Za-z0-9._-]+$') {
+                throw "The Gemini model name '$model' is not valid. Use a model code such as gemini-4-argon."
+            }
+            $headers = @{ 'x-goog-api-key' = $Key }
+            $body = [ordered]@{
+                systemInstruction = @{ parts = @(@{ text = $System }) }
+                contents          = @(@{ role = 'user'; parts = @(@{ text = $Prompt }) })
+                generationConfig  = @{ maxOutputTokens = $MaxTokens }
+            }
+            if ($Configuration.WebSearch) {
+                $body.tools = @(@{ google_search = @{} })
+            }
+            $uri = 'https://generativelanguage.googleapis.com/v1beta/models/{0}:generateContent' -f $model
+            $answer = Invoke-SWAIHttp -Uri $uri -Headers $headers -Body $body
+            $blocked = Get-SWPropertyValue $answer 'promptFeedback.blockReason'
+            if ($blocked) {
+                throw "The AI model declined to answer this request ($blocked)."
+            }
+            $candidate = @($answer.candidates | Where-Object { $_ })[0]
+            if ($null -eq $candidate) {
+                throw 'The AI provider returned no answer.'
+            }
+            $finish = [string](Get-SWPropertyValue $candidate 'finishReason')
+            if ($finish -in @('SAFETY', 'RECITATION', 'BLOCKLIST', 'PROHIBITED_CONTENT', 'SPII')) {
+                throw "The AI model declined to answer this request ($finish)."
+            }
+            $text = ''
+            foreach ($part in @(Get-SWPropertyValue $candidate 'content.parts' | Where-Object { $_ })) {
+                # Thought summaries are not part of the answer.
+                if (-not (Get-SWPropertyValue $part 'thought')) {
+                    $text += [string](Get-SWPropertyValue $part 'text')
+                }
+            }
+            if ($finish -eq 'MAX_TOKENS' -and -not $text.Trim()) {
+                throw 'The AI answer was not complete (max tokens).'
+            }
+            foreach ($chunk in @(Get-SWPropertyValue $candidate 'groundingMetadata.groundingChunks' | Where-Object { $_ })) {
+                & $addSource (Get-SWPropertyValue $chunk 'web.uri')
+            }
+            $usedModel = [string](Get-SWPropertyValue $answer 'modelVersion')
         }
         else {
             if ($provider -eq 'AzureOpenAI') {

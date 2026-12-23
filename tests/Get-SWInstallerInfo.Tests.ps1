@@ -99,6 +99,28 @@ Describe 'Get-SWInstallerInfo' {
 
             (Get-SWInstallerInfo -Path $file.FullName).ProductName | Should -Be 'plain'
         }
+
+        It 'takes the version and name from the file name when the installer has no version (VLC)' {
+            $file = New-SWTestInstaller -Kind Nsis -Directory $fixtures
+            $vlc = Join-Path $fixtures 'vlc-3.0.24-win64.exe'
+            Copy-Item -LiteralPath $file.FullName -Destination $vlc -Force
+
+            $result = Get-SWInstallerInfo -Path $vlc
+
+            $result.InstallerType | Should -Be 'Nsis'
+            $result.ProductVersion | Should -BeExactly '3.0.24'
+            $result.ProductName | Should -BeExactly 'vlc'
+            ($result.Notes -join "`n") | Should -Match 'took 3\.0\.24 from the file name'
+        }
+
+        It 'leaves the version empty when neither the installer nor its file name has one' {
+            $file = New-SWTestInstaller -Kind Nsis -Directory $fixtures
+
+            $result = Get-SWInstallerInfo -Path $file.FullName
+
+            $result.ProductVersion | Should -BeNullOrEmpty
+            $result.ProductName | Should -BeExactly 'nsis-setup'
+        }
     }
 
     Context 'When markers of several types are found' {

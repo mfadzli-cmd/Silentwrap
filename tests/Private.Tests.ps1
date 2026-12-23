@@ -321,3 +321,45 @@ Describe 'Resolve-SWProductVersion' {
         $result.Note | Should -BeNullOrEmpty
     }
 }
+
+Describe 'Get-SWFileNameVersion' {
+    It 'reads <Version> and <Name> from <FileName>' -ForEach @(
+        @{ FileName = 'vlc-3.0.24-win64.exe'; Name = 'vlc'; Version = '3.0.24' }
+        @{ FileName = 'C:\Downloads\npp.8.6.9.Installer.x64.exe'; Name = 'npp'; Version = '8.6.9' }
+        @{ FileName = 'Firefox Setup 133.0.3.exe'; Name = 'Firefox Setup'; Version = '133.0.3' }
+        @{ FileName = 'putty-64bit-0.81-installer.msi'; Name = 'putty-64bit'; Version = '0.81' }
+        @{ FileName = 'tool_v2.4.exe'; Name = 'tool'; Version = '2.4' }
+        @{ FileName = 'app-1.2.3.4.5.exe'; Name = 'app'; Version = $null }
+    ) {
+        $result = InModuleScope Silentwrap -Parameters @{ FileName = $FileName } {
+            Get-SWFileNameVersion -FileName $FileName
+        }
+
+        if ($null -eq $Version) {
+            $result | Should -BeNullOrEmpty
+        }
+        else {
+            $result.Version | Should -BeExactly $Version
+            $result.Name | Should -BeExactly $Name
+        }
+    }
+
+    It 'finds no version in <FileName>' -ForEach @(
+        @{ FileName = '7z2409-x64.exe' }
+        @{ FileName = 'setup.exe' }
+        @{ FileName = 'vendor-win64.exe' }
+    ) {
+        $result = InModuleScope Silentwrap -Parameters @{ FileName = $FileName } {
+            Get-SWFileNameVersion -FileName $FileName
+        }
+
+        $result | Should -BeNullOrEmpty
+    }
+
+    It 'gives no name when the version comes first' {
+        $result = InModuleScope Silentwrap { Get-SWFileNameVersion -FileName '2.0.1-setup.exe' }
+
+        $result.Version | Should -BeExactly '2.0.1'
+        $result.Name | Should -BeNullOrEmpty
+    }
+}

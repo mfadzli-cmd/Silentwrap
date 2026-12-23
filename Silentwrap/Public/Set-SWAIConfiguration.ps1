@@ -17,6 +17,8 @@ function Set-SWAIConfiguration {
     - OpenAI, default model gpt-6.2-astra
     - Azure OpenAI, with your resource endpoint and deployment name, for
       organisations that keep AI traffic in their own Azure tenant
+    - Google Gemini (Gemini API key from Google AI Studio, starts with
+      AIza), default model gemini-4-argon
 
     Where the key is kept:
 
@@ -28,13 +30,14 @@ function Set-SWAIConfiguration {
       Silentwrap-<Provider>. The Microsoft.PowerShell.SecretManagement
       module and a registered vault are needed.
     - An environment variable (SILENTWRAP_ANTHROPIC_KEY,
-      SILENTWRAP_OPENAI_KEY or SILENTWRAP_AZUREOPENAI_KEY) always wins, for
+      SILENTWRAP_OPENAI_KEY, SILENTWRAP_AZUREOPENAI_KEY or
+      SILENTWRAP_GEMINI_KEY) always wins, for
       automation.
 
     The other settings go in settings.json in the same folder.
 
     .PARAMETER Provider
-    Anthropic, OpenAI, AzureOpenAI, or None to turn AI assist off. Turning
+    Anthropic, OpenAI, AzureOpenAI, Gemini, or None to turn AI assist off. Turning
     it off keeps any saved key; use -RemoveKey to delete it.
 
     .PARAMETER Model
@@ -72,6 +75,11 @@ function Set-SWAIConfiguration {
     Uses an Azure OpenAI deployment in your own tenant.
 
     .EXAMPLE
+    Set-SWAIConfiguration -Provider Gemini -ApiKey (Read-Host -AsSecureString -Prompt 'Gemini API key')
+
+    Uses Google Gemini with a key from Google AI Studio.
+
+    .EXAMPLE
     Set-SWAIConfiguration -Provider None
 
     Turns AI assist off.
@@ -79,7 +87,7 @@ function Set-SWAIConfiguration {
     [CmdletBinding(SupportsShouldProcess)]
     param(
         [Parameter(Mandatory)]
-        [ValidateSet('None', 'Anthropic', 'OpenAI', 'AzureOpenAI')]
+        [ValidateSet('None', 'Anthropic', 'OpenAI', 'AzureOpenAI', 'Gemini')]
         [string]$Provider,
 
         [string]$Model,
@@ -137,6 +145,12 @@ function Set-SWAIConfiguration {
         $plain = [System.Net.NetworkCredential]::new('', $ApiKey).Password
         if (-not $plain.Trim()) {
             Write-Error -Message 'The API key is empty.' -Category InvalidArgument
+            return
+        }
+        $keyProvider = Get-SWAIKeyProvider -Key $plain
+        if ($keyProvider -and $keyProvider -ne $Provider -and -not ($keyProvider -eq 'OpenAI' -and $Provider -eq 'AzureOpenAI')) {
+            $keyName = (Get-SWAIProviderInfo -Provider $keyProvider).Name
+            Write-Error -Message "This looks like a key for $keyName, not for $($info.Name). Use -Provider $keyProvider for it (in the window: choose $keyName in AI assist)." -Category InvalidArgument
             return
         }
         if ($Vault) {

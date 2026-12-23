@@ -1,8 +1,8 @@
 # Real installers used by the integration tests.
 #
-# These files are downloaded during the test run from the publisher's GitHub
-# releases and checked against the SHA256 digest that GitHub publishes for the
-# release asset. They are never committed. EndToEnd marks the ones that the
+# These files are downloaded during the test run from the publisher (mostly
+# GitHub releases) and checked against the SHA256 digest that GitHub, or the
+# winget catalog, publishes for the file. They are never committed. EndToEnd marks the ones that the
 # end-to-end tests install and uninstall on a CI runner. To update one, change the URL and
 # take the new digest from the release page or:
 #   gh api repos/<owner>/<repo>/releases/tags/<tag> --jq '.assets[] | .name + " " + .digest'
@@ -33,6 +33,17 @@
             ExpectedType = 'InnoSetup'
             Markers      = @('Inno Setup data header')
             EndToEnd     = $true
+        }
+        @{
+            # Has no version resource at all, so the name and version come from the file name.
+            Name            = 'VLC 3.0.24 installer'
+            Url             = 'https://download.videolan.org/pub/videolan/vlc/3.0.24/win64/vlc-3.0.24-win64.exe'
+            Sha256          = 'D711E1E1FE52052748C39080C7DCE63F6B7E4C315EFEDF1774A3F1957B782FF3'
+            ExpectedType    = 'Nsis'
+            ExpectedVersion = '3.0.24'
+            NoPublisher     = $true
+            Markers         = @('NSIS header signature')
+            EndToEnd        = $true
         }
         @{
             Name         = '7-Zip 26.06 MSI'

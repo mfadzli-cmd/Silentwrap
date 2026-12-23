@@ -106,6 +106,7 @@ function Get-SWInstallerInfo {
             $notes = New-Object -TypeName System.Collections.Generic.List[string]
             $warnings = New-Object -TypeName System.Collections.Generic.List[string]
             $winner = $null
+            $pe = $null
 
             # Read the first bytes to tell an MSI (compound file) from an executable.
             $header = New-Object -TypeName 'byte[]' -ArgumentList 8
@@ -226,6 +227,18 @@ function Get-SWInstallerInfo {
                 $info.Documentation = $winner.Documentation
                 foreach ($note in $winner.Notes) {
                     $notes.Add($note)
+                }
+            }
+            if ($null -ne $pe -and -not $info.ProductVersion) {
+                # Many NSIS installers (VLC, for one) have no version resource,
+                # but their file name holds the version: vlc-3.0.24-win64.exe.
+                $fromName = Get-SWFileNameVersion -FileName $file.Name
+                if ($null -ne $fromName) {
+                    $info.ProductVersion = $fromName.Version
+                    $notes.Add("The installer has no version of its own, so Silentwrap took $($fromName.Version) from the file name. Check it before you package.")
+                    if (-not $info.ProductName -and $fromName.Name) {
+                        $info.ProductName = $fromName.Name
+                    }
                 }
             }
             if (-not $info.ProductName) {

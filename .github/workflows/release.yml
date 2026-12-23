@@ -42,6 +42,11 @@ jobs:
           "zip=$($release.ZipPath)" >> $env:GITHUB_OUTPUT
           "hash=$($release.HashPath)" >> $env:GITHUB_OUTPUT
           "notes=$($release.NotesPath)" >> $env:GITHUB_OUTPUT
+          $installer = ./build/Build-Installer.ps1
+          $installer | Format-List | Out-String | Write-Host
+          Add-Content -LiteralPath $release.NotesPath -Value ('SHA256 of `SilentwrapSetup.exe`: `{0}`' -f $installer.Sha256)
+          "setup=$($installer.SetupPath)" >> $env:GITHUB_OUTPUT
+          "setuphash=$($installer.HashPath)" >> $env:GITHUB_OUTPUT
           "module=$($release.ModulePath)" >> $env:GITHUB_OUTPUT
 
       - name: Create the GitHub release
@@ -49,7 +54,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
-          gh release create $env:TAG '${{ steps.build.outputs.zip }}' '${{ steps.build.outputs.hash }}' --title "Silentwrap $($env:TAG.TrimStart('v'))" --notes-file '${{ steps.build.outputs.notes }}' --verify-tag
+          gh release create $env:TAG '${{ steps.build.outputs.setup }}' '${{ steps.build.outputs.setuphash }}' '${{ steps.build.outputs.zip }}' '${{ steps.build.outputs.hash }}' --title "Silentwrap $($env:TAG.TrimStart('v'))" --notes-file '${{ steps.build.outputs.notes }}' --verify-tag
 
       - name: Publish to the PowerShell Gallery
         env:

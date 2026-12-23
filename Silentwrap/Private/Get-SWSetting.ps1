@@ -63,7 +63,7 @@ function Get-SWSetting {
                 }
             }
             'AIProvider' {
-                if ($property.Value -in @('None', 'Anthropic', 'OpenAI', 'AzureOpenAI')) {
+                if ($property.Value -in @('None', 'Anthropic', 'OpenAI', 'AzureOpenAI', 'Gemini')) {
                     $settings.AIProvider = [string]$property.Value
                 }
             }

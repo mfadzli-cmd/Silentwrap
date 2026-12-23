@@ -4,20 +4,20 @@ function Show-Silentwrap {
     Opens the Silentwrap window, to package and test an installer without typing commands.
 
     .DESCRIPTION
-    Opens a window that does everything Invoke-Silentwrap does:
+    Opens a window that does everything Invoke-Silentwrap does. The Home page
+    checks that this PC is ready, and offers three ways to start: an app from
+    the catalog, your own installer, or a scan for apps to update. Then:
 
-    1. Choose an installer (or drop it on the window) and an output folder,
-       then click Identify.
-    2. Review what Silentwrap found: the installer type, the evidence, the
-       app name, publisher and version, and the silent switches. Change
-       them if the vendor documents other switches. An installer Silentwrap
-       does not recognise needs the switches from the vendor's documentation.
+    1. Choose the installer, or drop it on the window.
+    2. Check what Silentwrap found: the app name, publisher and version, and
+       the silent switches. An installer Silentwrap does not recognise needs
+       the switches from the vendor's documentation.
     3. Click Package and test. The test runs in Windows Sandbox while the
-       window shows each step and the log.
-    4. See whether it passed, and open the package folder, the report, or
-       copy the Intune settings.
+       window shows each step.
+    4. When it passed, 'Next: add it to Intune' lists the steps in the Intune
+       admin center, with every value ready to copy.
 
-    The History tab lists the packages already in the output folder.
+    My packages lists the packages already in the output folder.
 
     The window calls the same commands as Invoke-Silentwrap, in a background
     runspace so it stays responsive. It remembers the output folder and test
@@ -100,13 +100,18 @@ function Show-Silentwrap {
             AISuggestion   = $null
             LoadingAI      = $false
             AIFixAvailable = $false
+            CatalogRows    = $null
+            CatalogScanned = $false
+            CatalogFile    = $null
+            SetupTask      = $null
+            Setup          = $null
         }
     }
     $c = $gui.Controls
     $settings = $gui.State.Settings
 
     # Starting values: the parameters, then the saved settings, then defaults.
-    $c.TaglineText.Text = ('Version {0}. Turn an installer into an Intune package whose silent install and uninstall are proven in Windows Sandbox.' -f $MyInvocation.MyCommand.Module.Version)
+    $c.MainTabs.Tag = ('Version {0}' -f $MyInvocation.MyCommand.Module.Version)
     $startFolder = $settings.OutputPath
     if ($OutputPath) {
         $startFolder = $OutputPath
@@ -115,8 +120,13 @@ function Show-Silentwrap {
         $startFolder = Join-Path -Path ([System.Environment]::GetFolderPath('MyDocuments')) -ChildPath 'Silentwrap Packages'
     }
     $c.OutputPathBox.Text = $startFolder
+    # Testing on this machine works only where it is marked as disposable, so
+    # everyone else never sees the choice.
     $c.TestHostCombo.SelectedIndex = 0
-    if ($settings.TestHost -eq 'Local') {
+    if ($env:SILENTWRAP_DISPOSABLE_MACHINE -ne '1') {
+        $c.TestHostPanel.Visibility = 'Collapsed'
+    }
+    elseif ($settings.TestHost -eq 'Local') {
         $c.TestHostCombo.SelectedIndex = 1
     }
     $c.TimeoutBox.Text = [string]$settings.TimeoutMinutes
@@ -124,8 +134,11 @@ function Show-Silentwrap {
     $c.AIAutoFixCheck.IsChecked = [bool]$settings.AIAutoFix
     if ($Path) {
         $c.InstallerPathBox.Text = $Path
+        $c.MainTabs.SelectedItem = $c.PackageTab
     }
     $c.CancelButton.IsEnabled = $false
+    Initialize-SWGuiHome -Gui $gui
+    Initialize-SWGuiCatalog -Gui $gui
     Show-SWGuiAISetting -Gui $gui
     Clear-SWGuiReview -Gui $gui
 
@@ -137,13 +150,7 @@ function Show-Silentwrap {
 
     $c.BrowseInstallerButton.Add_Click({
             Invoke-SWGuiAction -Gui $gui -Action {
-                $dialog = New-Object -TypeName Microsoft.Win32.OpenFileDialog
-                $dialog.Title = 'Choose an installer'
-                $dialog.Filter = 'Installers (*.msi;*.exe)|*.msi;*.exe|All files (*.*)|*.*'
-                if ($dialog.ShowDialog($gui.Window)) {
-                    $gui.Controls.InstallerPathBox.Text = $dialog.FileName
-                    Invoke-SWGuiIdentify -Gui $gui
-                }
+                Select-SWGuiInstaller -Gui $gui
             }
         })
 
@@ -243,6 +250,17 @@ function Show-Silentwrap {
             }
         })
 
+    $showRunHint = {
+        if ([string]$gui.Controls.TestHostCombo.SelectedItem.Tag -eq 'Local') {
+            $gui.Controls.RunHintText.Text = 'Silentwrap installs and uninstalls the app on THIS machine, because you chose that in the test options. Use it only on a disposable virtual machine.'
+        }
+        else {
+            $gui.Controls.RunHintText.Text = 'Silentwrap installs and uninstalls the app in Windows Sandbox, a throwaway copy of Windows. Nothing is installed on this PC, and no administrator rights are needed. It usually takes a few minutes.'
+        }
+    }
+    & $showRunHint
+    $c.TestHostCombo.Add_SelectionChanged($showRunHint)
+
     $c.RunButton.Add_Click({
             Invoke-SWGuiAction -Gui $gui -Action { Invoke-SWGuiRun -Gui $gui }
         })
@@ -263,11 +281,9 @@ function Show-Silentwrap {
     $c.OpenReportButton.Add_Click({
             Invoke-SWGuiAction -Gui $gui -Action { Open-SWGuiPath -Path $gui.State.Result.ReportPath }
         })
-    $c.CopyIntuneButton.Add_Click({
+    $c.IntuneStepsButton.Add_Click({
             Invoke-SWGuiAction -Gui $gui -Action {
-                $json = Get-Content -LiteralPath $gui.State.Result.IntuneJsonPath -Raw
-                [System.Windows.Clipboard]::SetText($json)
-                $gui.Controls.FooterText.Text = 'The Intune settings (intune.json) are on the clipboard.'
+                Show-SWGuiIntuneWindow -Gui $gui -PackageRoot $gui.State.Result.PackageRoot -IntuneWinPath $gui.State.Result.IntuneWinPath
             }
         })
 
@@ -278,6 +294,20 @@ function Show-Silentwrap {
             $tabEvent = $args[1]
             if ($tabEvent.OriginalSource -eq $gui.Controls.MainTabs -and $gui.Controls.MainTabs.SelectedItem -eq $gui.Controls.HistoryTab) {
                 Invoke-SWGuiAction -Gui $gui -Action { Show-SWGuiHistory -Gui $gui }
+            }
+        })
+    $c.HistoryIntuneButton.Add_Click({
+            Invoke-SWGuiAction -Gui $gui -Action {
+                $item = $gui.Controls.HistoryGrid.SelectedItem
+                if (-not $item) {
+                    Show-SWGuiMessage -Gui $gui -Message 'Select a package in the list first.'
+                }
+                elseif ($item.Result -ne 'Passed' -or -not $item.IntuneWinPath) {
+                    Show-SWGuiMessage -Gui $gui -Message 'This package has not passed the test, so there is no .intunewin file to add to Intune yet.'
+                }
+                else {
+                    Show-SWGuiIntuneWindow -Gui $gui -PackageRoot $item.PackageRoot -IntuneWinPath $item.IntuneWinPath
+                }
             }
         })
     $c.HistoryOpenFolderButton.Add_Click({
@@ -327,6 +357,7 @@ function Show-Silentwrap {
         })
 
     $gui.Window.Add_Loaded({
+            Invoke-SWGuiAction -Gui $gui -Action { Start-SWGuiSetupCheck -Gui $gui }
             if ($gui.Controls.InstallerPathBox.Text) {
                 Invoke-SWGuiAction -Gui $gui -Action { Invoke-SWGuiIdentify -Gui $gui }
             }
@@ -334,6 +365,11 @@ function Show-Silentwrap {
 
     $gui.Window.Add_Closing({
             $closeEvent = $args[1]
+            if ($null -ne $gui.State.SetupTask) {
+                # Only reads, so it can end on its own.
+                Stop-SWBackgroundTask -Task $gui.State.SetupTask
+                $gui.State.SetupTask = $null
+            }
             $task = $gui.State.Task
             if ($null -eq $task -or $task.Finished) {
                 return

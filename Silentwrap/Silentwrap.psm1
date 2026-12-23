@@ -49,6 +49,19 @@ Update-TypeData -TypeName 'Silentwrap.AIConfiguration' -DefaultDisplayPropertySe
     'Enabled', 'ProviderName', 'Model', 'Endpoint', 'WebSearch', 'KeySource', 'Connection'
 ) -Force
 
+Update-TypeData -TypeName 'Silentwrap.CatalogApp' -DefaultDisplayPropertySet @(
+    'Id', 'Name', 'Publisher', 'Category', 'LatestVersion'
+) -Force
+Update-TypeData -TypeName 'Silentwrap.CatalogInstaller' -DefaultDisplayPropertySet @(
+    'Id', 'Version', 'Architecture', 'Scope', 'InstallerKind', 'FileName', 'SilentArguments', 'InstallerUrl'
+) -Force
+Update-TypeData -TypeName 'Silentwrap.CatalogDownload' -DefaultDisplayPropertySet @(
+    'Id', 'Version', 'Architecture', 'InstallerKind', 'Path', 'Verified'
+) -Force
+Update-TypeData -TypeName 'Silentwrap.InstalledApp' -DefaultDisplayPropertySet @(
+    'Name', 'InstalledVersion', 'LatestVersion', 'Status', 'CatalogId'
+) -Force
+
 Export-ModuleMember -Function @(
     'Get-SWInstallerInfo'
     'New-SWPackage'
@@ -62,4 +75,8 @@ Export-ModuleMember -Function @(
     'Get-SWAIConfiguration'
     'Set-SWAIConfiguration'
     'Get-SWAIFixSuggestion'
+    'Get-SWCatalogApp'
+    'Get-SWCatalogInstaller'
+    'Save-SWCatalogInstaller'
+    'Get-SWInstalledApp'
 )

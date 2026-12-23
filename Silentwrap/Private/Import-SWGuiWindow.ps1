@@ -26,10 +26,23 @@ function Import-SWGuiWindow {
     $namespace = New-Object -TypeName System.Xml.XmlNamespaceManager -ArgumentList $xaml.NameTable
     $namespace.AddNamespace('x', 'http://schemas.microsoft.com/winfx/2006/xaml')
     $controls = @{}
-    foreach ($node in $xaml.SelectNodes('//*[@x:Name]', $namespace)) {
+    # Names inside a template belong to each copy of it, not to the window.
+    foreach ($node in $xaml.SelectNodes('//*[@x:Name][not(ancestor::*[local-name()="ControlTemplate" or local-name()="DataTemplate"])]', $namespace)) {
         $name = $node.GetAttribute('Name', 'http://schemas.microsoft.com/winfx/2006/xaml')
         $controls[$name] = $window.FindName($name)
     }
+
+    $iconPath = Join-Path -Path $script:SWModuleRoot -ChildPath 'Gui/Silentwrap.ico'
+    if (Test-Path -LiteralPath $iconPath -PathType Leaf) {
+        $window.Icon = [System.Windows.Media.Imaging.BitmapFrame]::Create([uri]$iconPath)
+    }
+
+    # On a small laptop screen, start no larger than the space above the taskbar.
+    $area = [System.Windows.SystemParameters]::WorkArea
+    $window.MinWidth = [math]::Min($window.MinWidth, $area.Width)
+    $window.MinHeight = [math]::Min($window.MinHeight, $area.Height)
+    $window.Width = [math]::Min($window.Width, $area.Width)
+    $window.Height = [math]::Min($window.Height, $area.Height)
 
     return @{
         Window   = $window

@@ -125,11 +125,11 @@ function Receive-SWBackgroundTask {
                 $inner = $inner.InnerException
             }
             if (-not $Task.Stopped) {
-                $errors += $inner.Message
+                $errors += ConvertTo-SWFriendlyError -Exception $inner
             }
         }
         # A terminating error can be in both the error stream and the exception.
-        $errors = @(@($streams.Error | ForEach-Object { $_.ToString() }) + $errors | Where-Object { $_ } | Select-Object -Unique)
+        $errors = @(@($streams.Error | ForEach-Object { ConvertTo-SWFriendlyError -Text $_.ToString() }) + $errors | Where-Object { $_ } | Select-Object -Unique)
         $runspace = $Task.PowerShell.Runspace
         $Task.PowerShell.Dispose()
         if ($null -ne $runspace) {
@@ -171,4 +171,41 @@ function Stop-SWBackgroundTask {
     }
     $Task.Stopped = $true
     [void]$Task.PowerShell.BeginStop($null, $null)
+}
+
+function ConvertTo-SWFriendlyError {
+    <#
+    .SYNOPSIS
+    Returns the message of an error without PowerShell's "-ErrorAction Stop" wrapper text.
+
+    .DESCRIPTION
+    An error written under -ErrorAction Stop reaches the window as "The
+    running command stopped because the preference variable
+    "ErrorActionPreference" or common parameter is set to Stop: <message>".
+    Only the message means anything to the person, so the wrapper is
+    removed.
+
+    .PARAMETER Exception
+    The exception to read.
+
+    .PARAMETER Text
+    An error text to clean, instead of an exception.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [object]$Exception,
+
+        [AllowNull()]
+        [AllowEmptyString()]
+        [string]$Text
+    )
+
+    if ($null -ne $Exception) {
+        $Text = [string]$Exception.Message
+        if ($Exception -is [System.Management.Automation.ActionPreferenceStopException] -and $null -ne $Exception.ErrorRecord) {
+            $Text = $Exception.ErrorRecord.ToString()
+        }
+    }
+    return ([regex]::Replace([string]$Text, '^The running command stopped because the preference variable "ErrorActionPreference" or common parameter is set to Stop: ', ''))
 }

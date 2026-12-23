@@ -260,12 +260,7 @@ function New-SWPackage {
             $displayName = $name
         }
 
-        $folderName = [regex]::Replace(('{0}_{1}' -f $name, $version), '[^A-Za-z0-9._-]+', '_')
-        $folderName = [regex]::Replace($folderName, '_{2,}', '_').Trim('_', '.')
-        if ($folderName.Length -gt 80) {
-            $folderName = $folderName.Substring(0, 80).Trim('_', '.')
-        }
-        $root = Join-Path -Path $OutputPath -ChildPath $folderName
+        $root = Join-Path -Path $OutputPath -ChildPath (Get-SWPackageFolderName -Name $name -Version $version)
         $metadataPath = Join-Path -Path $root -ChildPath 'silentwrap.json'
 
         if (Test-Path -LiteralPath $root) {

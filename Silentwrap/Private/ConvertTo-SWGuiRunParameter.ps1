@@ -66,6 +66,10 @@ function ConvertTo-SWGuiRunParameter {
         AppVendor  = [string]$InstallerInfo.Publisher
         AppVersion = [string]$InstallerInfo.ProductVersion
     }
+    if (-not (& $read 'AppVersion') -and -not $detected.AppVersion.Trim()) {
+        Write-Error -Message ('Silentwrap could not find a version in {0} or its file name. Type the app''s version in the Version box (for example 3.0.24), then click Package and test again.' -f @(([string]$InstallerInfo.Path) -split '[\\/]')[-1]) -Category InvalidArgument
+        return
+    }
     foreach ($name in @('AppName', 'AppVendor', 'AppVersion')) {
         $value = & $read $name
         if ($value -and $value -ne $detected[$name].Trim()) {

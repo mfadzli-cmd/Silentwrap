@@ -4,13 +4,13 @@ function Get-SWAIProviderInfo {
     Returns the fixed facts about an AI provider: display name, default model, key variable.
 
     .PARAMETER Provider
-    Anthropic, OpenAI or AzureOpenAI.
+    Anthropic, OpenAI, AzureOpenAI or Gemini.
     #>
     [CmdletBinding()]
     [OutputType([hashtable])]
     param(
         [Parameter(Mandatory)]
-        [ValidateSet('Anthropic', 'OpenAI', 'AzureOpenAI')]
+        [ValidateSet('Anthropic', 'OpenAI', 'AzureOpenAI', 'Gemini')]
         [string]$Provider
     )
 
@@ -21,7 +21,7 @@ function Get-SWAIProviderInfo {
                 DefaultModel    = 'claude-opus-5-5'
                 KeyVariable     = 'SILENTWRAP_ANTHROPIC_KEY'
                 NeedsEndpoint   = $false
-                KeyInstructions = 'Create a key at https://platform.claude.com/settings/keys'
+                KeyInstructions = 'Create a key at https://platform.claude.com/settings/keys (it starts with sk-ant-).'
             }
         }
         'OpenAI' {
@@ -30,7 +30,7 @@ function Get-SWAIProviderInfo {
                 DefaultModel    = 'gpt-6.2-astra'
                 KeyVariable     = 'SILENTWRAP_OPENAI_KEY'
                 NeedsEndpoint   = $false
-                KeyInstructions = 'Create a key at https://platform.openai.com/api-keys'
+                KeyInstructions = 'Create a key at https://platform.openai.com/api-keys (it starts with sk-).'
             }
         }
         'AzureOpenAI' {
@@ -42,6 +42,15 @@ function Get-SWAIProviderInfo {
                 KeyInstructions = 'Use a key of your Azure OpenAI resource (Keys and Endpoint in the Azure portal), and give your deployment name as the model.'
             }
         }
+        'Gemini' {
+            return @{
+                Name            = 'Google Gemini'
+                DefaultModel    = 'gemini-4-argon'
+                KeyVariable     = 'SILENTWRAP_GEMINI_KEY'
+                NeedsEndpoint   = $false
+                KeyInstructions = 'Create a key at https://aistudio.google.com/apikey (it starts with AIza).'
+            }
+        }
     }
 }
 
@@ -51,7 +60,7 @@ function Get-SWAIKeyPath {
     Returns the file that holds a provider's key, encrypted with Windows DPAPI.
 
     .PARAMETER Provider
-    Anthropic, OpenAI or AzureOpenAI.
+    Anthropic, OpenAI, AzureOpenAI or Gemini.
     #>
     [CmdletBinding()]
     [OutputType([string])]
@@ -81,7 +90,7 @@ function Get-SWAIKey {
     must keep the key out of output, logs and errors.
 
     .PARAMETER Provider
-    Anthropic, OpenAI or AzureOpenAI.
+    Anthropic, OpenAI, AzureOpenAI or Gemini.
 
     .PARAMETER Vault
     The SecretManagement vault to look in, if any.
@@ -89,7 +98,7 @@ function Get-SWAIKey {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
-        [ValidateSet('Anthropic', 'OpenAI', 'AzureOpenAI')]
+        [ValidateSet('Anthropic', 'OpenAI', 'AzureOpenAI', 'Gemini')]
         [string]$Provider,
 
         [string]$Vault
@@ -157,5 +166,40 @@ function Hide-SWSecret {
         $Text = $Text.Replace($Secret, '[redacted]')
     }
     # Also anything that looks like a common API key format.
-    return [regex]::Replace($Text, '(sk-ant-[A-Za-z0-9_\-]{8,}|sk-[A-Za-z0-9_\-]{16,})', '[redacted]')
+    return [regex]::Replace($Text, '(sk-ant-[A-Za-z0-9_\-]{8,}|sk-[A-Za-z0-9_\-]{16,}|AIza[A-Za-z0-9_\-]{20,})', '[redacted]')
+}
+
+function Get-SWAIKeyProvider {
+    <#
+    .SYNOPSIS
+    Guesses which AI provider an API key belongs to from how it starts.
+
+    .DESCRIPTION
+    Anthropic keys start with sk-ant-, Google AI Studio (Gemini) keys with
+    AIza, and OpenAI keys with sk-. Azure OpenAI keys have no fixed start,
+    so anything else returns $null. Used to warn when a key is pasted under
+    the wrong provider; never to send it anywhere.
+
+    .PARAMETER Key
+    The API key.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [AllowNull()]
+        [AllowEmptyString()]
+        [string]$Key
+    )
+
+    $text = ([string]$Key).Trim()
+    if ($text -match '^sk-ant-') {
+        return 'Anthropic'
+    }
+    if ($text -match '^AIza') {
+        return 'Gemini'
+    }
+    if ($text -match '^sk-') {
+        return 'OpenAI'
+    }
+    return $null
 }

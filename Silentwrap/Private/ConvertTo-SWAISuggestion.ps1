@@ -13,7 +13,7 @@ function Get-SWAIReadyConfiguration {
 
     $configuration = Get-SWAIConfiguration
     if ($configuration.Provider -eq 'None') {
-        Write-Error -Message 'AI assist is off. Turn it on with Set-SWAIConfiguration -Provider Anthropic (or OpenAI or AzureOpenAI) and your own API key.' -Category NotEnabled
+        Write-Error -Message 'AI assist is off. Turn it on with Set-SWAIConfiguration -Provider Anthropic (or OpenAI, AzureOpenAI or Gemini) and your own API key.' -Category NotEnabled
         return
     }
     if (-not $configuration.HasKey) {

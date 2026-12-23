@@ -63,7 +63,8 @@ function Update-SWGuiAIForm {
     }
     if ($off) {
         $c.AIModelHintText.Text = ''
-        $c.AIKeyStatusText.Text = 'AI assist is off. Silentwrap never contacts an AI provider.'
+        $c.AIKeyLabel.Text = 'API key'
+        $c.AIKeyStatusText.Text = 'AI assist is off, so Silentwrap never contacts an AI provider. To use a key, first choose its company in AI assist (for a Google key, Google Gemini); the key box then opens.'
         $c.AIEndpointLabel.Visibility = 'Collapsed'
         $c.AIEndpointBox.Visibility = 'Collapsed'
         return
@@ -83,6 +84,7 @@ function Update-SWGuiAIForm {
         $c.AIModelLabel.Text = 'Model'
         $c.AIModelHintText.Text = ('Leave empty for the default, {0}.' -f $info.DefaultModel)
     }
+    $c.AIKeyLabel.Text = ('{0} key' -f $info.Name)
     $key = Get-SWAIKey -Provider $provider -Vault (Get-SWSetting).AIVault
     if ($key.Key) {
         $c.AIKeyStatusText.Text = ('A key is set: {0}. Type a new one to replace it.' -f $key.Source)

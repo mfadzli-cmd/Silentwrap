@@ -26,7 +26,19 @@ function Get-TestInstaller {
     $ProgressPreference = 'SilentlyContinue'
     try {
         [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor [System.Net.SecurityProtocolType]::Tls12
-        Invoke-WebRequest -Uri $Installer.Url -OutFile $path -UseBasicParsing
+        # A dropped connection is not a test failure, so try three times.
+        foreach ($attempt in 1..3) {
+            try {
+                Invoke-WebRequest -Uri $Installer.Url -OutFile $path -UseBasicParsing
+                break
+            }
+            catch {
+                if ($attempt -eq 3) {
+                    throw
+                }
+                Start-Sleep -Seconds (5 * $attempt)
+            }
+        }
     }
     finally {
         $ProgressPreference = $previousProgress
