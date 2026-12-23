@@ -250,7 +250,9 @@ mod windows {
             ERROR_WINHTTP_NAME_NOT_RESOLVED => Failure::NameNotFound(code),
             ERROR_WINHTTP_CANNOT_CONNECT
             | ERROR_WINHTTP_TIMEOUT
-            | ERROR_WINHTTP_CONNECTION_ERROR => Failure::CannotConnect(code),
+            | ERROR_WINHTTP_CONNECTION_ERROR
+            // A proxy or firewall hung up, or answered with something that isn't HTTP.
+            | ERROR_WINHTTP_INVALID_SERVER_RESPONSE => Failure::CannotConnect(code),
             ERROR_WINHTTP_SECURE_FAILURE
             | ERROR_WINHTTP_SECURE_FAILURE_PROXY
             | ERROR_WINHTTP_SECURE_CHANNEL_ERROR
@@ -401,7 +403,11 @@ mod tests {
     #[test]
     fn a_firewall_that_cuts_the_connection() {
         let client = behind_a_proxy(drop);
-        assert!(matches!(get(&client), Err(Failure::CannotConnect(_))));
+        let result = get(&client).map(|r| r.status);
+        assert!(
+            matches!(result, Err(Failure::CannotConnect(_))),
+            "{result:?}"
+        );
     }
 
     #[test]
