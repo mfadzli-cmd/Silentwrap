@@ -1,0 +1,53 @@
+name: Rust
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Cargo.*'
+      - 'catalog/**'
+      - 'crates/**'
+      - 'build/Test-RustEndToEnd.ps1'
+      - '.github/workflows/rust.yml'
+  pull_request:
+    paths:
+      - 'Cargo.*'
+      - 'catalog/**'
+      - 'crates/**'
+      - 'build/Test-RustEndToEnd.ps1'
+      - '.github/workflows/rust.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust:
+    name: Rust
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      SILENTWRAP_DISPOSABLE_MACHINE: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check formatting
+        run: cargo fmt --check
+
+      - name: Check for mistakes
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+      - name: Run unit tests
+        run: cargo test --locked
+
+      - name: Build
+        run: cargo build --release --locked
+
+      - name: Package, install and uninstall every catalog app
+        run: ./build/Test-RustEndToEnd.ps1 -Silentwrap target/release/silentwrap.exe

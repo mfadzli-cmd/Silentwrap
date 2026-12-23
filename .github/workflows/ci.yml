@@ -1,9 +1,22 @@
 name: CI
 
 on:
+  # Pull requests cover branches. The Rust version has its own workflow.
   push:
-    branches: ['**']
+    branches: [main]
+    paths-ignore:
+      - 'Cargo.*'
+      - 'catalog/**'
+      - 'crates/**'
+      - 'docs/rust.md'
+      - '.github/workflows/rust.yml'
   pull_request:
+    paths-ignore:
+      - 'Cargo.*'
+      - 'catalog/**'
+      - 'crates/**'
+      - 'docs/rust.md'
+      - '.github/workflows/rust.yml'
   workflow_dispatch:
 
 permissions:
@@ -162,32 +175,6 @@ jobs:
             out/SilentwrapSetup.exe
             ${{ runner.temp }}/silentwrap-gui/screenshots/
           if-no-files-found: ignore
-
-  rust:
-    name: Rust
-    runs-on: windows-latest
-    defaults:
-      run:
-        shell: pwsh
-    env:
-      SILENTWRAP_DISPOSABLE_MACHINE: '1'
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Check formatting
-        run: cargo fmt --check
-
-      - name: Check for mistakes
-        run: cargo clippy --all-targets --locked -- -D warnings
-
-      - name: Run unit tests
-        run: cargo test --locked
-
-      - name: Build
-        run: cargo build --release --locked
-
-      - name: Package, install and uninstall every catalog app
-        run: ./build/Test-RustEndToEnd.ps1 -Silentwrap target/release/silentwrap.exe
 
   analyze:
     name: PSScriptAnalyzer
