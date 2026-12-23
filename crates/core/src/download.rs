@@ -3,6 +3,7 @@
 use std::fmt;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
@@ -39,6 +40,8 @@ pub enum Problem {
     /// Not the file in the catalog. Holds the SHA-256 it has.
     WrongFile(String),
     Disk(io::Error),
+    /// The caller's progress function stopped it.
+    Cancelled,
     Other(String),
 }
 
@@ -54,7 +57,7 @@ impl DownloadError {
             | Problem::Certificate => true,
             // Many networks answer with a "this is blocked" page.
             Problem::WrongFile(_) => !self.host.is_empty(),
-            Problem::Status(_) | Problem::Disk(_) | Problem::Other(_) => false,
+            Problem::Status(_) | Problem::Disk(_) | Problem::Cancelled | Problem::Other(_) => false,
         }
     }
 
@@ -105,6 +108,7 @@ impl fmt::Display for DownloadError {
                 f,
                 "This isn't the file we tested, so it wasn't used. Its SHA-256 is {sha256}."
             ),
+            Problem::Cancelled => f.write_str("The download was cancelled."),
             Problem::Disk(e) => write!(f, "The file couldn't be read or saved: {e}"),
             Problem::Other(e) => write!(f, "The download from {host} failed: {e}."),
         }?;
@@ -117,14 +121,24 @@ impl fmt::Display for DownloadError {
 
 impl std::error::Error for DownloadError {}
 
+/// Gets the bytes so far and, if known, the full size. `Break` stops the download.
+pub type Progress<'a> = dyn FnMut(u64, Option<u64>) -> ControlFlow<()> + 'a;
+
+/// Where installers are kept, so making a second package doesn't download again.
+pub fn folder() -> PathBuf {
+    std::env::var_os("LOCALAPPDATA")
+        .map_or_else(std::env::temp_dir, PathBuf::from)
+        .join("Silentwrap")
+        .join("Downloads")
+}
+
 /// Downloads the app's installer into `folder` and returns its path.
 ///
 /// A file from an earlier run is used again if it is still the right one.
-/// `progress` gets the bytes so far and, if known, the full size.
 pub fn download(
     app: &App,
     folder: &Path,
-    progress: &mut dyn FnMut(u64, Option<u64>),
+    progress: &mut Progress,
 ) -> Result<PathBuf, DownloadError> {
     let client = Client::default();
     fetch(app, folder, progress, &mut |host, path, sink| {
@@ -157,7 +171,7 @@ type Get<'a> = dyn FnMut(&str, &str, &mut Sink) -> Result<Response, Failure> + '
 fn fetch(
     app: &App,
     folder: &Path,
-    progress: &mut dyn FnMut(u64, Option<u64>),
+    progress: &mut Progress,
     get: &mut Get,
 ) -> Result<PathBuf, DownloadError> {
     let target = folder.join(&app.installer.file_name);
@@ -180,13 +194,20 @@ fn fetch(
         let mut partial = tempfile::NamedTempFile::new_in(folder).map_err(disk)?;
         let mut sha = Sha256::new();
         let mut done = 0u64;
+        let mut cancelled = false;
         let answer = get(host, path, &mut |bytes, size| {
             sha.update(bytes);
             done += bytes.len() as u64;
-            progress(done, size);
+            if progress(done, size).is_break() {
+                cancelled = true;
+                return Err(io::ErrorKind::Interrupted.into());
+            }
             partial.write_all(bytes)
-        })
-        .map_err(|failure| DownloadError::from_failure(failure, host))?;
+        });
+        if cancelled {
+            return Err(error(Problem::Cancelled, None));
+        }
+        let answer = answer.map_err(|failure| DownloadError::from_failure(failure, host))?;
 
         match (answer.status, answer.location) {
             (200, _) => {
@@ -274,7 +295,7 @@ mod tests {
         let result = fetch(
             &app(),
             folder.path(),
-            &mut |_, _| {},
+            &mut |_, _| ControlFlow::Continue(()),
             &mut |host, path, sink| {
                 let url = format!("{host}{path}");
                 let Some((_, status, text)) = pages.iter().find(|(address, ..)| *address == url)
@@ -315,6 +336,23 @@ mod tests {
         assert!(matches!(error.problem, Problem::CannotConnect));
         assert_eq!(error.host, "cdn.example");
         assert!(error.to_string().ends_with("(Windows error 12029)"));
+    }
+
+    #[test]
+    fn stops_when_asked_and_keeps_nothing() {
+        let folder = tempfile::tempdir().unwrap();
+        let error = fetch(
+            &app(),
+            folder.path(),
+            &mut |_, _| ControlFlow::Break(()),
+            &mut |_, _, sink| {
+                sink(FILE, None).map_err(Failure::Write)?;
+                unreachable!("the first piece already stops it")
+            },
+        )
+        .unwrap_err();
+        assert!(matches!(error.problem, Problem::Cancelled));
+        assert_eq!(folder.path().read_dir().unwrap().count(), 0);
     }
 
     #[test]
@@ -359,6 +397,12 @@ mod tests {
         let app = app();
         fs::write(folder.path().join(&app.installer.file_name), FILE).unwrap();
         let offline: &mut Get = &mut |_, _, _| Err(Failure::NameNotFound(12007));
-        fetch(&app, folder.path(), &mut |_, _| {}, offline).unwrap();
+        fetch(
+            &app,
+            folder.path(),
+            &mut |_, _| ControlFlow::Continue(()),
+            offline,
+        )
+        .unwrap();
     }
 }

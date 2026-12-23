@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Silentwrap</title>
+<link rel="stylesheet" href="style.css">
+<script src="theme.js"></script>
+<script src="app.js" type="module"></script>
+</head>
+<body>
+<header>
+  <span class="brand">Silentwrap</span>
+  <nav aria-label="Steps">
+    <button type="button" class="step" data-view="pick"><span class="mono">1</span>Pick apps</button>
+    <button type="button" class="step" data-view="options"><span class="mono">2</span>Set options</button>
+    <button type="button" class="step" data-view="export"><span class="mono">3</span>Export</button>
+  </nav>
+  <div class="tools">
+    <button type="button" class="link" data-view="network">Check my network</button>
+    <label class="theme">Theme
+      <select id="theme">
+        <option value="system">Same as Windows</option>
+        <option value="light">Light</option>
+        <option value="dark">Dark</option>
+      </select>
+    </label>
+  </div>
+</header>
+<main></main>
+<footer></footer>
+</body>
+</html>

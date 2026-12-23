@@ -1,4 +1,5 @@
 use std::io::{self, IsTerminal, Write};
+use std::ops::ControlFlow;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -196,7 +197,7 @@ fn check(catalog: &Catalog, ids: &[String]) -> Result<(), String> {
 fn get(app: &App) -> Result<PathBuf, download::DownloadError> {
     let terminal = io::stderr().is_terminal();
     let mut shown = None;
-    let result = download::download(app, &download_folder(), &mut |done, size| {
+    let result = download::download(app, &download::folder(), &mut |done, size| {
         let percent = size.filter(|&s| s > 0).map(|s| done * 100 / s);
         if terminal && percent.is_some() && percent != shown {
             shown = percent;
@@ -208,17 +209,10 @@ fn get(app: &App) -> Result<PathBuf, download::DownloadError> {
             );
             let _ = io::stderr().flush();
         }
+        ControlFlow::Continue(())
     });
     if shown.is_some() {
         eprintln!();
     }
     result
-}
-
-/// Installers are kept here, so making a second package doesn't download again.
-fn download_folder() -> PathBuf {
-    std::env::var_os("LOCALAPPDATA")
-        .map_or_else(std::env::temp_dir, PathBuf::from)
-        .join("Silentwrap")
-        .join("Downloads")
 }

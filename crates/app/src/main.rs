@@ -1,0 +1,441 @@
+//! The Silentwrap window. The pages are in `ui`; this file is what they can ask for.
+
+// Without this, Windows opens a console next to the window.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+use std::ops::ControlFlow;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread;
+
+use serde::{Deserialize, Serialize};
+use silentwrap_core::catalog::{App, Catalog};
+use silentwrap_core::download::{self, DownloadError, Problem};
+use silentwrap_core::network;
+use silentwrap_core::package::{self, Audience, Choices, Target};
+use tauri::ipc::Channel;
+use tauri::{AppHandle, Manager, State, Theme, WebviewWindow};
+use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_opener::OpenerExt;
+
+const REQUEST_AN_APP: &str =
+    "https://github.com/mfadzli-cmd/Silentwrap/issues/new?template=app-request.yml";
+const DOWNLOADS_AT_ONCE: usize = 3;
+
+struct Silentwrap {
+    catalog: Catalog,
+    /// Set to stop the packages being made now. Each run has its own.
+    cancel: Mutex<Arc<AtomicBool>>,
+}
+
+impl Silentwrap {
+    fn app(&self, id: &str) -> Result<&App, String> {
+        self.catalog
+            .find(id)
+            .ok_or_else(|| format!("Silentwrap doesn't support '{id}'."))
+    }
+
+    fn new_run(&self) -> Arc<AtomicBool> {
+        let mut current = self.cancel.lock().unwrap_or_else(PoisonError::into_inner);
+        current.store(true, Ordering::Relaxed);
+        *current = Arc::default();
+        current.clone()
+    }
+}
+
+#[derive(Serialize)]
+struct AppInfo {
+    id: String,
+    name: String,
+    version: String,
+    tested: String,
+    /// The installer's file name.
+    file_name: String,
+    package_name: String,
+    options: Vec<OptionInfo>,
+}
+
+#[derive(Serialize)]
+struct OptionInfo {
+    id: String,
+    label: String,
+}
+
+/// One app and what the admin chose for it.
+#[derive(Deserialize)]
+struct Job {
+    id: String,
+    options: Vec<String>,
+    everyone: bool,
+}
+
+impl Job {
+    fn audience(&self) -> Audience {
+        if self.everyone {
+            Audience::Everyone
+        } else {
+            Audience::AlreadyInstalled
+        }
+    }
+
+    fn choices(&self) -> Choices {
+        Choices {
+            options: self.options.clone(),
+            audience: self.audience(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum To {
+    Intune,
+    Sccm,
+    Folder,
+}
+
+impl From<To> for Target {
+    fn from(to: To) -> Self {
+        match to {
+            To::Intune => Self::Intune,
+            To::Sccm => Self::Sccm,
+            To::Folder => Self::Folder,
+        }
+    }
+}
+
+#[derive(Clone, Serialize)]
+struct Progress {
+    id: String,
+    #[serde(flatten)]
+    stage: Stage,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(tag = "stage", rename_all = "lowercase")]
+enum Stage {
+    Downloading {
+        percent: Option<u64>,
+    },
+    /// Downloaded, and the same file we tested.
+    Checked,
+    Ready {
+        folder: PathBuf,
+    },
+    /// The installer couldn't be downloaded.
+    Blocked(Blocked),
+    /// The installer is fine, but the package couldn't be written.
+    Failed {
+        message: String,
+    },
+}
+
+#[derive(Clone, Serialize)]
+struct Blocked {
+    message: String,
+    /// The text for the security team, if the network could be the cause.
+    request: Option<String>,
+}
+
+impl Blocked {
+    fn new(app: &App, error: &DownloadError) -> Self {
+        Self {
+            message: error.to_string(),
+            request: error
+                .may_be_blocked()
+                .then(|| network::request(&[app], &[error])),
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct Commands {
+    install: String,
+    uninstall: String,
+}
+
+#[derive(Serialize)]
+struct Section {
+    title: String,
+    rows: Vec<(&'static str, String)>,
+}
+
+#[derive(Serialize)]
+struct Network {
+    addresses: Vec<Address>,
+    request: Option<String>,
+}
+
+#[derive(Serialize)]
+struct Address {
+    host: String,
+    needed_for: Vec<String>,
+    problem: Option<String>,
+}
+
+#[tauri::command]
+fn apps(state: State<Silentwrap>) -> Vec<AppInfo> {
+    let info = |app: &App| AppInfo {
+        id: app.id.clone(),
+        name: app.name.clone(),
+        version: app.version.clone(),
+        tested: app.tested.clone(),
+        file_name: app.installer.file_name.clone(),
+        package_name: app.package_name(),
+        options: app
+            .options
+            .iter()
+            .map(|option| OptionInfo {
+                id: option.id.clone(),
+                label: option.label.clone(),
+            })
+            .collect(),
+    };
+    state.catalog.apps.iter().map(info).collect()
+}
+
+#[tauri::command]
+fn preview(state: State<Silentwrap>, job: Job) -> Result<Commands, String> {
+    let (install, uninstall) =
+        package::preview(state.app(&job.id)?, &job.choices()).map_err(|e| e.to_string())?;
+    Ok(Commands { install, uninstall })
+}
+
+#[tauri::command]
+fn intune_values(state: State<Silentwrap>, job: Job) -> Result<Vec<Section>, String> {
+    let sections = package::intune_values(state.app(&job.id)?, job.audience());
+    Ok(sections
+        .into_iter()
+        .map(|s| Section {
+            title: s.title,
+            rows: s.rows,
+        })
+        .collect())
+}
+
+/// Downloads the installers and makes the packages. One app's problem doesn't
+/// stop the others. Returns when all are done.
+#[tauri::command(async)]
+fn make(
+    state: State<Silentwrap>,
+    jobs: Vec<Job>,
+    to: To,
+    folder: PathBuf,
+    progress: Channel<Progress>,
+) -> Result<(), String> {
+    let cancel = state.new_run();
+    let jobs = jobs
+        .iter()
+        .map(|job| Ok((job, state.app(&job.id)?)))
+        .collect::<Result<Vec<_>, String>>()?;
+    let queue = Mutex::new(jobs.into_iter());
+    let next = || {
+        let mut queue = queue.lock().unwrap_or_else(PoisonError::into_inner);
+        queue.next()
+    };
+    thread::scope(|scope| {
+        for _ in 0..DOWNLOADS_AT_ONCE {
+            scope.spawn(|| {
+                while let Some((job, app)) = next() {
+                    let report = |stage| {
+                        let id = job.id.clone();
+                        // This only fails once the window is gone.
+                        let _ = progress.send(Progress { id, stage });
+                    };
+                    if cancel.load(Ordering::Relaxed) {
+                        return;
+                    }
+                    if let Some(end) = make_one(app, job, to, &folder, &cancel, &report) {
+                        report(end);
+                    }
+                }
+            });
+        }
+    });
+    Ok(())
+}
+
+/// Returns how it ended, or nothing if it was cancelled.
+fn make_one(
+    app: &App,
+    job: &Job,
+    to: To,
+    folder: &Path,
+    cancel: &AtomicBool,
+    report: &dyn Fn(Stage),
+) -> Option<Stage> {
+    report(Stage::Downloading { percent: None });
+    let mut shown = None;
+    let installer = download::download(app, &download::folder(), &mut |done, size| {
+        if cancel.load(Ordering::Relaxed) {
+            return ControlFlow::Break(());
+        }
+        let percent = size.filter(|&size| size > 0).map(|size| done * 100 / size);
+        if percent != shown {
+            shown = percent;
+            report(Stage::Downloading { percent });
+        }
+        ControlFlow::Continue(())
+    });
+    let installer = match installer {
+        Ok(installer) => installer,
+        Err(e) if matches!(e.problem, Problem::Cancelled) => return None,
+        Err(e) => return Some(Stage::Blocked(Blocked::new(app, &e))),
+    };
+    if cancel.load(Ordering::Relaxed) {
+        return None;
+    }
+    report(Stage::Checked);
+    Some(
+        match package::make(app, &job.choices(), &installer, to.into(), folder) {
+            Ok(folder) => Stage::Ready { folder },
+            Err(e) => Stage::Failed {
+                message: format!("The package couldn't be saved: {e}"),
+            },
+        },
+    )
+}
+
+#[tauri::command]
+fn cancel(state: State<Silentwrap>) {
+    state.new_run();
+}
+
+/// Makes one package from a file the admin already has, and returns its folder.
+#[tauri::command(async)]
+fn make_from_file(
+    state: State<Silentwrap>,
+    job: Job,
+    to: To,
+    folder: PathBuf,
+    file: PathBuf,
+) -> Result<PathBuf, String> {
+    package::make(
+        state.app(&job.id)?,
+        &job.choices(),
+        &file,
+        to.into(),
+        &folder,
+    )
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+fn check_network(state: State<Silentwrap>, ids: Vec<String>) -> Result<Network, String> {
+    let apps = ids
+        .iter()
+        .map(|id| state.app(id))
+        .collect::<Result<Vec<_>, _>>()?;
+    let results = network::check(&apps);
+    let blocked: Vec<_> = results
+        .iter()
+        .filter_map(|address| address.result.as_ref().err())
+        .filter(|e| e.may_be_blocked())
+        .collect();
+    let affected: Vec<_> = apps
+        .into_iter()
+        .filter(|app| {
+            blocked
+                .iter()
+                .any(|e| app.installer.hosts.contains(&e.host))
+        })
+        .collect();
+    let request = (!blocked.is_empty()).then(|| network::request(&affected, &blocked));
+    Ok(Network {
+        request,
+        addresses: results
+            .into_iter()
+            .map(|address| Address {
+                host: address.host,
+                needed_for: address.needed_for,
+                problem: address.result.err().map(|e| e.to_string()),
+            })
+            .collect(),
+    })
+}
+
+#[tauri::command]
+fn default_folder(app: AppHandle) -> PathBuf {
+    app.path()
+        .document_dir()
+        .unwrap_or_default()
+        .join("Silentwrap packages")
+}
+
+#[tauri::command(async)]
+fn choose_folder(app: AppHandle, window: WebviewWindow, start: PathBuf) -> Option<PathBuf> {
+    app.dialog()
+        .file()
+        .set_parent(&window)
+        .set_directory(start)
+        .blocking_pick_folder()?
+        .into_path()
+        .ok()
+}
+
+#[tauri::command(async)]
+fn choose_installer(app: AppHandle, window: WebviewWindow) -> Option<PathBuf> {
+    app.dialog()
+        .file()
+        .set_parent(&window)
+        .add_filter("Installer", &["exe", "msi"])
+        .blocking_pick_file()?
+        .into_path()
+        .ok()
+}
+
+#[tauri::command]
+fn open_folder(app: AppHandle, folder: PathBuf) -> Result<(), String> {
+    // Opening a file could run it, so only folders are opened.
+    if !folder.is_dir() {
+        return Err(format!("{} isn't there any more.", folder.display()));
+    }
+    app.opener()
+        .open_path(folder.to_string_lossy(), None::<&str>)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn request_an_app(app: AppHandle) -> Result<(), String> {
+    app.opener()
+        .open_url(REQUEST_AN_APP, None::<&str>)
+        .map_err(|e| e.to_string())
+}
+
+/// Makes the title bar match the page. Anything but "light" and "dark" follows Windows.
+#[tauri::command]
+fn set_title_bar(window: WebviewWindow, theme: &str) -> tauri::Result<()> {
+    window.set_theme(match theme {
+        "light" => Some(Theme::Light),
+        "dark" => Some(Theme::Dark),
+        _ => None,
+    })
+}
+
+fn main() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
+        .manage(Silentwrap {
+            catalog: Catalog::built_in(),
+            cancel: Mutex::default(),
+        })
+        .invoke_handler(tauri::generate_handler![
+            apps,
+            preview,
+            intune_values,
+            make,
+            cancel,
+            make_from_file,
+            check_network,
+            default_folder,
+            choose_folder,
+            choose_installer,
+            open_folder,
+            request_an_app,
+            set_title_bar,
+        ])
+        .run(tauri::generate_context!())
+        .expect("the window couldn't start");
+}

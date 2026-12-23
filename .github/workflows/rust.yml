@@ -8,6 +8,7 @@ on:
       - 'catalog/**'
       - 'crates/**'
       - 'build/Test-RustEndToEnd.ps1'
+      - 'build/Test-Window.mjs'
       - '.github/workflows/rust.yml'
   pull_request:
     paths:
@@ -15,6 +16,7 @@ on:
       - 'catalog/**'
       - 'crates/**'
       - 'build/Test-RustEndToEnd.ps1'
+      - 'build/Test-Window.mjs'
       - '.github/workflows/rust.yml'
   workflow_dispatch:
 
@@ -41,7 +43,7 @@ jobs:
         run: cargo fmt --check
 
       - name: Check for mistakes
-        run: cargo clippy --all-targets --locked -- -D warnings
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
       - name: Run unit tests
         run: cargo test --locked
@@ -54,3 +56,35 @@ jobs:
 
       - name: Package, install and uninstall every catalog app
         run: ./build/Test-RustEndToEnd.ps1 -Silentwrap target/release/silentwrap.exe
+
+  window:
+    name: Window
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      SILENTWRAP_DISPOSABLE_MACHINE: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Build
+        run: cargo build --release --locked --package silentwrap-app
+
+      - name: Install the browser driver
+        run: npm install --no-save --no-package-lock playwright-core@1.66.1
+
+      - name: Click through the window
+        run: node build/Test-Window.mjs target/release/silentwrap-app.exe screenshots
+
+      - name: Print the screenshots (temporary)
+        if: always()
+        run: Get-ChildItem screenshots/*.png | ForEach-Object { "PNG $($_.Name) $([Convert]::ToBase64String([IO.File]::ReadAllBytes($_)))" }
+
+      - name: Keep the screenshots
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: window-screenshots
+          path: screenshots
+          retention-days: 14

@@ -1,5 +1,6 @@
 //! Makes the files for one app and one target.
 
+use std::fmt::Write;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -68,7 +69,7 @@ pub fn make(
             intunewin::write(source.path(), INSTALL, &folder.join(&file))?;
             fs::write(
                 folder.join("intune-settings.txt"),
-                intune_settings(app, choices.audience, &file),
+                intune_settings(app, choices.audience),
             )?;
         }
     }
@@ -77,6 +78,15 @@ pub fn make(
         report::html(app, choices, &options),
     )?;
     Ok(folder)
+}
+
+/// The commands that `make` would write for these choices: install, then uninstall.
+pub fn preview(app: &App, choices: &Choices) -> io::Result<(String, String)> {
+    let options = chosen(app, choices)?;
+    Ok((
+        commands::install_cmd(app, &options),
+        commands::uninstall_cmd(app),
+    ))
 }
 
 fn chosen<'a>(app: &'a App, choices: &Choices) -> io::Result<Vec<&'a AppOption>> {
@@ -112,55 +122,85 @@ fn write_source(
     fs::write(folder.join(UNINSTALL), commands::uninstall_cmd(app))
 }
 
-/// The values to copy into Intune, with the names Intune's own pages use.
-fn intune_settings(app: &App, audience: Audience, file: &str) -> String {
+/// Some of the values to copy into Intune, with the names Intune's own pages use.
+pub struct Section {
+    pub title: String,
+    pub rows: Vec<(&'static str, String)>,
+}
+
+/// Everything to fill in when adding this app's package to Intune.
+pub fn intune_values(app: &App, audience: Audience) -> Vec<Section> {
     let key = format!("HKEY_LOCAL_MACHINE\\{}", app.registry.key);
-    let requirement = match audience {
-        Audience::AlreadyInstalled => format!(
-            "Requirement rule (only PCs that already have {name})
-  Requirement type:   Registry
-  Key path:           {key}
-  Value name:         (leave empty)
-  Registry key requirement: Key exists
-  Associated with a 32-bit app on 64-bit clients: No
-",
-            name = app.name
-        ),
-        Audience::Everyone => format!(
-            "Requirement rule
-  None. Every PC you assign this to gets {}.
-",
-            app.name
-        ),
-    };
-    commands::crlf(&format!(
-        "{name} {version}: settings for Intune
+    let not_32_bit = (
+        "Associated with a 32-bit app on 64-bit clients",
+        "No".into(),
+    );
+    let mut sections = vec![
+        Section {
+            title: "App".into(),
+            rows: vec![
+                (
+                    "App package file",
+                    format!("{}.intunewin", app.package_name()),
+                ),
+                ("Name", app.name.clone()),
+                ("Publisher", app.publisher.clone()),
+                ("App version", app.version.clone()),
+                ("Install command", INSTALL.into()),
+                ("Uninstall command", UNINSTALL.into()),
+                ("Install behavior", "System".into()),
+                ("Operating system architecture", "x64".into()),
+            ],
+        },
+        Section {
+            title: "Detection rule".into(),
+            rows: vec![
+                ("Rule type", "Registry".into()),
+                ("Key path", key.clone()),
+                ("Value name", app.registry.version_value.clone()),
+                ("Detection method", "Version comparison".into()),
+                ("Operator", "Greater than or equal to".into()),
+                ("Value", app.version.clone()),
+                not_32_bit.clone(),
+            ],
+        },
+    ];
+    if audience == Audience::AlreadyInstalled {
+        sections.push(Section {
+            title: format!("Requirement rule (only PCs that already have {})", app.name),
+            rows: vec![
+                ("Requirement type", "Registry".into()),
+                ("Key path", key),
+                ("Value name", "(leave empty)".into()),
+                ("Registry key requirement", "Key exists".into()),
+                not_32_bit,
+            ],
+        });
+    }
+    sections
+}
+
+fn intune_settings(app: &App, audience: Audience) -> String {
+    let mut text = format!(
+        "{} {}: settings for Intune
 Add a Windows app (Win32), choose the package file, then copy these values.
-
-App package file:     {file}
-Name:                 {name}
-Publisher:            {publisher}
-App version:          {version}
-Install command:      {INSTALL}
-Uninstall command:    {UNINSTALL}
-Install behavior:     System
-Operating system architecture: x64
-
-Detection rule
-  Rule type:          Registry
-  Key path:           {key}
-  Value name:         {value}
-  Detection method:   Version comparison
-  Operator:           Greater than or equal to
-  Value:              {version}
-  Associated with a 32-bit app on 64-bit clients: No
-
-{requirement}",
-        name = app.name,
-        version = app.version,
-        publisher = app.publisher,
-        value = app.registry.version_value,
-    ))
+",
+        app.name, app.version
+    );
+    for section in intune_values(app, audience) {
+        let _ = writeln!(text, "\n{}", section.title);
+        for (label, value) in section.rows {
+            let _ = writeln!(text, "  {:<32}{value}", format!("{label}:"));
+        }
+    }
+    if audience == Audience::Everyone {
+        let _ = writeln!(
+            text,
+            "\nNo requirement rule: every PC you assign this to gets {}.",
+            app.name
+        );
+    }
+    commands::crlf(&text)
 }
 
 #[cfg(test)]
@@ -256,9 +296,9 @@ mod tests {
         let report = fs::read_to_string(folder.join("report.html")).unwrap();
         assert!(report.contains("your own choices"));
 
-        let settings = intune_settings(&app, Audience::Everyone, "x");
+        let settings = intune_settings(&app, Audience::Everyone);
         assert!(!settings.contains("Key exists"));
-        assert!(intune_settings(&app, Audience::AlreadyInstalled, "x").contains("Key exists"));
+        assert!(intune_settings(&app, Audience::AlreadyInstalled).contains("Key exists"));
 
         let unknown = Choices {
             options: vec!["nope".into()],

@@ -1,10 +1,16 @@
 # The Rust version
 
-This is the next Silentwrap, in development. It has no window yet, and one app so far: Notepad++.
+This is the next Silentwrap, in development. It has one app so far: Notepad++.
 
 ## Try it
 
-You need [Rust](https://rustup.rs).
+You need [Rust](https://rustup.rs). The window also needs WebView2, which Windows 11 and most Windows 10 PCs already have.
+
+```text
+cargo run --package silentwrap-app
+```
+
+That opens the window. The same things work from the command line:
 
 ```text
 cargo run -- list
@@ -46,7 +52,9 @@ The vendor's installer, `install.cmd` and `uninstall.cmd`. Open the two batch fi
 | `catalog/catalog.json` | The supported apps |
 | `crates/core` | Everything Silentwrap does |
 | `crates/cli` | The command line |
+| `crates/app` | The window: a small [Tauri](https://tauri.app) program that shows the pages in `crates/app/ui` |
 | `build/Test-RustEndToEnd.ps1` | Installs and uninstalls every catalog app on GitHub's Windows machines |
+| `build/Test-Window.mjs` | Clicks through the real window there, with a blocked network and without |
 
 The version of an installed app is read from the registry, not from the program file. Notepad++ shows why: the 8.9.9.1 program calls itself "8.991" and 8.9.9 calls itself "8.99", so by file version the older one looks newer.
 
