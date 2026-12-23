@@ -1,0 +1,364 @@
+//! Downloads a vendor's installer and checks that it is the file we tested.
+
+use std::fmt;
+use std::fs::{self, File};
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+
+use sha2::{Digest, Sha256};
+
+use crate::catalog::App;
+use crate::http::{Client, Failure, Response, Sink};
+
+const MAX_REDIRECTS: usize = 8;
+
+/// Why a file couldn't be downloaded or used.
+#[derive(Debug)]
+pub struct DownloadError {
+    pub problem: Problem,
+    /// The address that failed. After a redirect it isn't the app's own address.
+    pub host: String,
+    /// The Windows error number, when there is one.
+    pub code: Option<u32>,
+}
+
+#[derive(Debug)]
+pub enum Problem {
+    /// The name lookup failed.
+    NameNotFound,
+    /// Nothing answered, or the connection was refused or cut.
+    CannotConnect,
+    /// The proxy wants a user name and password (407).
+    ProxySignIn,
+    /// The site or a proxy said no (403, or 451).
+    Refused(u16),
+    /// The certificate isn't trusted.
+    Certificate,
+    /// The site answered, but not with the file.
+    Status(u16),
+    /// Not the file in the catalog. Holds the SHA-256 it has.
+    WrongFile(String),
+    Disk(io::Error),
+    Other(String),
+}
+
+impl DownloadError {
+    /// Whether the network could be the cause, so that asking the security team
+    /// for access, or for the file, makes sense.
+    pub fn may_be_blocked(&self) -> bool {
+        match self.problem {
+            Problem::NameNotFound
+            | Problem::CannotConnect
+            | Problem::ProxySignIn
+            | Problem::Refused(_)
+            | Problem::Certificate => true,
+            // Many networks answer with a "this is blocked" page.
+            Problem::WrongFile(_) => !self.host.is_empty(),
+            Problem::Status(_) | Problem::Disk(_) | Problem::Other(_) => false,
+        }
+    }
+
+    pub(crate) fn from_failure(failure: Failure, host: &str) -> Self {
+        let (problem, code) = match failure {
+            Failure::NameNotFound(code) => (Problem::NameNotFound, Some(code)),
+            Failure::CannotConnect(code) => (Problem::CannotConnect, Some(code)),
+            Failure::Certificate(code) => (Problem::Certificate, Some(code)),
+            Failure::Other(text) => (Problem::Other(text), None),
+            Failure::Write(e) => (Problem::Disk(e), None),
+        };
+        Self {
+            problem,
+            host: host.to_owned(),
+            code,
+        }
+    }
+}
+
+impl fmt::Display for DownloadError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let host = &self.host;
+        match &self.problem {
+            Problem::NameNotFound => write!(f, "{host} wasn't found. DNS may be blocking it."),
+            Problem::CannotConnect => write!(
+                f,
+                "The connection to {host} (port 443) looks blocked. A firewall or proxy usually causes this."
+            ),
+            Problem::ProxySignIn => write!(
+                f,
+                "The proxy asked for a user name and password before it would open {host}."
+            ),
+            Problem::Refused(status) => {
+                write!(f, "The download from {host} was refused (status {status}).")
+            }
+            Problem::Certificate => write!(
+                f,
+                "The certificate for {host} isn't trusted. Security inspection on your network may be changing the connection."
+            ),
+            Problem::Status(status) => {
+                write!(f, "{host} didn't send the file (status {status}).")
+            }
+            Problem::WrongFile(sha256) if !host.is_empty() => write!(
+                f,
+                "What came from {host} isn't the file we tested, so it wasn't used. Your network may have replaced it, or the vendor changed it. Its SHA-256 is {sha256}."
+            ),
+            Problem::WrongFile(sha256) => write!(
+                f,
+                "This isn't the file we tested, so it wasn't used. Its SHA-256 is {sha256}."
+            ),
+            Problem::Disk(e) => write!(f, "The file couldn't be read or saved: {e}"),
+            Problem::Other(e) => write!(f, "The download from {host} failed: {e}."),
+        }?;
+        match self.code {
+            Some(code) if code != 0 => write!(f, " (Windows error {code})"),
+            _ => Ok(()),
+        }
+    }
+}
+
+impl std::error::Error for DownloadError {}
+
+/// Downloads the app's installer into `folder` and returns its path.
+///
+/// A file from an earlier run is used again if it is still the right one.
+/// `progress` gets the bytes so far and, if known, the full size.
+pub fn download(
+    app: &App,
+    folder: &Path,
+    progress: &mut dyn FnMut(u64, Option<u64>),
+) -> Result<PathBuf, DownloadError> {
+    let client = Client::default();
+    fetch(app, folder, progress, &mut |host, path, sink| {
+        client.get(host, path, Some(sink))
+    })
+}
+
+/// Checks that `file` is exactly the installer in the catalog.
+pub fn check_file(app: &App, file: &Path) -> Result<(), DownloadError> {
+    let disk = |e| DownloadError {
+        problem: Problem::Disk(e),
+        host: String::new(),
+        code: None,
+    };
+    let mut input = File::open(file).map_err(disk)?;
+    let mut sha = Sha256::new();
+    let mut buffer = vec![0u8; 64 * 1024];
+    loop {
+        let read = input.read(&mut buffer).map_err(disk)?;
+        if read == 0 {
+            break;
+        }
+        sha.update(&buffer[..read]);
+    }
+    check_hash(app, sha, "")
+}
+
+type Get<'a> = dyn FnMut(&str, &str, &mut Sink) -> Result<Response, Failure> + 'a;
+
+fn fetch(
+    app: &App,
+    folder: &Path,
+    progress: &mut dyn FnMut(u64, Option<u64>),
+    get: &mut Get,
+) -> Result<PathBuf, DownloadError> {
+    let target = folder.join(&app.installer.file_name);
+    if target.is_file() && check_file(app, &target).is_ok() {
+        return Ok(target);
+    }
+
+    let mut url = app.installer.url.clone();
+    for _ in 0..=MAX_REDIRECTS {
+        let (host, path) = split(&url)?;
+        let error = |problem, code| DownloadError {
+            problem,
+            host: host.to_owned(),
+            code,
+        };
+        let disk = |e| error(Problem::Disk(e), None);
+
+        fs::create_dir_all(folder).map_err(disk)?;
+        // Deleted by itself unless it turns out to be the right file.
+        let mut partial = tempfile::NamedTempFile::new_in(folder).map_err(disk)?;
+        let mut sha = Sha256::new();
+        let mut done = 0u64;
+        let answer = get(host, path, &mut |bytes, size| {
+            sha.update(bytes);
+            done += bytes.len() as u64;
+            progress(done, size);
+            partial.write_all(bytes)
+        })
+        .map_err(|failure| DownloadError::from_failure(failure, host))?;
+
+        match (answer.status, answer.location) {
+            (200, _) => {
+                check_hash(app, sha, host)?;
+                partial.persist(&target).map_err(|e| disk(e.error))?;
+                return Ok(target);
+            }
+            (301 | 302 | 303 | 307 | 308, Some(to)) => {
+                url = if to.starts_with('/') && !to.starts_with("//") {
+                    format!("https://{host}{to}")
+                } else {
+                    to
+                };
+            }
+            (407, _) => return Err(error(Problem::ProxySignIn, None)),
+            (status @ (403 | 451), _) => return Err(error(Problem::Refused(status), None)),
+            (status, _) => return Err(error(Problem::Status(status), None)),
+        }
+    }
+    let (host, _) = split(&url)?;
+    Err(DownloadError {
+        problem: Problem::Other("it redirected too many times".into()),
+        host: host.to_owned(),
+        code: None,
+    })
+}
+
+fn check_hash(app: &App, sha: Sha256, host: &str) -> Result<(), DownloadError> {
+    let actual: String = sha.finalize().iter().map(|b| format!("{b:02x}")).collect();
+    if actual == app.installer.sha256 {
+        Ok(())
+    } else {
+        Err(DownloadError {
+            problem: Problem::WrongFile(actual),
+            host: host.to_owned(),
+            code: None,
+        })
+    }
+}
+
+/// Splits an https address into its host and the rest. Only port 443 is used.
+pub(crate) fn split(url: &str) -> Result<(&str, &str), DownloadError> {
+    let parts = url.strip_prefix("https://").map(|rest| {
+        let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+        rest.split_at(end)
+    });
+    match parts {
+        Some((host, path))
+            if !host.is_empty()
+                && !host.contains([':', '@'])
+                && (path.is_empty() || path.starts_with('/')) =>
+        {
+            Ok((host, if path.is_empty() { "/" } else { path }))
+        }
+        _ => Err(DownloadError {
+            problem: Problem::Other(format!(
+                "it was sent on to {url}, which isn't a safe address"
+            )),
+            host: "the site".into(),
+            code: None,
+        }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::catalog::Catalog;
+
+    const FILE: &[u8] = b"the installer";
+
+    fn app() -> App {
+        let mut app = Catalog::built_in().apps.remove(0);
+        app.installer.url = "https://vendor.example/app.exe".into();
+        app.installer.sha256 = Sha256::digest(FILE)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        app
+    }
+
+    /// Plays a pretend network: each address has a status, and a redirect or a body.
+    fn run(pages: &[(&str, u16, &str)]) -> (Result<PathBuf, DownloadError>, tempfile::TempDir) {
+        let folder = tempfile::tempdir().unwrap();
+        let result = fetch(
+            &app(),
+            folder.path(),
+            &mut |_, _| {},
+            &mut |host, path, sink| {
+                let url = format!("{host}{path}");
+                let Some((_, status, text)) = pages.iter().find(|(address, ..)| *address == url)
+                else {
+                    return Err(Failure::CannotConnect(12029));
+                };
+                if *status == 200 {
+                    sink(text.as_bytes(), None).map_err(Failure::Write)?;
+                }
+                Ok(Response {
+                    status: *status,
+                    location: (*status / 100 == 3).then(|| (*text).to_owned()),
+                })
+            },
+        );
+        (result, folder)
+    }
+
+    #[test]
+    fn follows_redirects_and_saves_the_file() {
+        let (result, _folder) = run(&[
+            ("vendor.example/app.exe", 302, "/files/app.exe"),
+            (
+                "vendor.example/files/app.exe",
+                302,
+                "https://cdn.example/x?y=1",
+            ),
+            ("cdn.example/x?y=1", 200, "the installer"),
+        ]);
+        assert_eq!(fs::read(result.unwrap()).unwrap(), FILE);
+    }
+
+    #[test]
+    fn names_the_address_that_failed_after_a_redirect() {
+        let (result, _folder) =
+            run(&[("vendor.example/app.exe", 302, "https://cdn.example/app.exe")]);
+        let error = result.unwrap_err();
+        assert!(matches!(error.problem, Problem::CannotConnect));
+        assert_eq!(error.host, "cdn.example");
+        assert!(error.to_string().ends_with("(Windows error 12029)"));
+    }
+
+    #[test]
+    fn a_different_file_is_refused_and_not_kept() {
+        let (result, folder) = run(&[("vendor.example/app.exe", 200, "<html>Blocked</html>")]);
+        assert!(matches!(result.unwrap_err().problem, Problem::WrongFile(_)));
+        assert_eq!(folder.path().read_dir().unwrap().count(), 0);
+    }
+
+    #[test]
+    fn tells_proxy_sign_in_and_refusal_apart() {
+        let problem = |status| {
+            run(&[("vendor.example/app.exe", status, "")])
+                .0
+                .unwrap_err()
+                .problem
+        };
+        assert!(matches!(problem(407), Problem::ProxySignIn));
+        assert!(matches!(problem(403), Problem::Refused(403)));
+        assert!(matches!(problem(404), Problem::Status(404)));
+    }
+
+    #[test]
+    fn never_leaves_https_or_loops_forever() {
+        for to in [
+            "http://vendor.example/app.exe",
+            "//cdn.example/app.exe",
+            "https://cdn.example:8443/x",
+            "https://vendor.example/app.exe",
+        ] {
+            let (result, _folder) = run(&[("vendor.example/app.exe", 302, to)]);
+            assert!(
+                matches!(result.unwrap_err().problem, Problem::Other(_)),
+                "{to}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_file_from_an_earlier_run_is_used_again() {
+        let folder = tempfile::tempdir().unwrap();
+        let app = app();
+        fs::write(folder.path().join(&app.installer.file_name), FILE).unwrap();
+        let offline: &mut Get = &mut |_, _, _| Err(Failure::NameNotFound(12007));
+        fetch(&app, folder.path(), &mut |_, _| {}, offline).unwrap();
+    }
+}

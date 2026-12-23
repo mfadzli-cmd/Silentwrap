@@ -16,3 +16,6 @@ TestResults/
 .env
 .claude/settings.local.json
 .claude/launch.json
+
+# Rust
+/target/

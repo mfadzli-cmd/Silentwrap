@@ -1,0 +1,39 @@
+{
+  "schema": 1,
+  "apps": [
+    {
+      "id": "notepad-plus-plus",
+      "name": "Notepad++",
+      "publisher": "Notepad++ Team",
+      "version": "8.9.9.1",
+      "tested": "2026-12-23",
+      "installer": {
+        "url": "https://github.com/notepad-plus-plus/notepad-plus-plus/releases/download/v8.9.9.1/npp.8.9.9.1.Installer.x64.exe",
+        "file_name": "npp.8.9.9.1.Installer.x64.exe",
+        "sha256": "ce3267f5c4e7e42f847e00f4b20234da6150647203033cdde34a69593efc3152",
+        "hosts": ["github.com", "release-assets.githubusercontent.com"]
+      },
+      "install_args": "/S",
+      "uninstall": {
+        "program": "%ProgramW6432%\\Notepad++\\uninstall.exe",
+        "args": "/S"
+      },
+      "registry": {
+        "key": "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Notepad++",
+        "version_value": "DisplayVersion"
+      },
+      "options": [
+        {
+          "id": "no-updater",
+          "label": "Leave out Notepad++'s own updater",
+          "install_args": "/noUpdater"
+        },
+        {
+          "id": "close-if-open",
+          "label": "Close Notepad++ if it's open (without this, the install fails while it's open)",
+          "install_args": "/closeRunningNpp"
+        }
+      ]
+    }
+  ]
+}
