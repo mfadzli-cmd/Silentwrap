@@ -212,10 +212,10 @@
       "version": "3.0.24",
       "tested": "2026-12-24",
       "installer": {
-        "url": "https://download.videolan.org/pub/videolan/vlc/3.0.24/win64/vlc-3.0.24-win64.msi",
+        "url": "https://get.videolan.org/vlc/3.0.24/win64/vlc-3.0.24-win64.msi?https=1",
         "file_name": "vlc-3.0.24-win64.msi",
         "sha256": "22172095ce4c2d5f5b600bb4c142d78105db29a77fa59a931941876f3b20f6d0",
-        "hosts": ["download.videolan.org", "get.videolan.org"],
+        "hosts": ["get.videolan.org"],
         "mirrors": true
       },
       "uninstall": {

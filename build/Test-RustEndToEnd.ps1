@@ -68,7 +68,7 @@ $OlderInstaller = @{
         Sha256 = 'AA8E5036D973688F1E8622FBE9AB22E037346E0DEF0197BF5E7CDF37DA4E223D'
     }
     'vlc'               = @{
-        Url    = 'https://download.videolan.org/pub/videolan/vlc/3.0.23/win64/vlc-3.0.23-win64.msi'
+        Url    = 'https://get.videolan.org/vlc/3.0.23/win64/vlc-3.0.23-win64.msi?https=1'
         Sha256 = 'BC4B902A480B98A4A5479327A7F210F06369A59BF727649E320FABA5B4EF1F5E'
     }
     'winzip'            = @{

@@ -50,6 +50,8 @@ pub struct Installer {
     /// Every host the download goes through, redirects included.
     pub hosts: Vec<String>,
     /// The download ends at one of many mirrors, which `hosts` can't list.
+    /// For a site that runs Mirrorbits, as VideoLAN's does, `?https=1` in `url`
+    /// leaves out the mirrors without https, which a download refuses.
     #[serde(default)]
     pub mirrors: bool,
     /// The address always gives the vendor's newest version, so the file stops
