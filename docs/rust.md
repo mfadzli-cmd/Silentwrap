@@ -66,6 +66,8 @@ The vendor's installer, `install.cmd` and `uninstall.cmd`. Open the two batch fi
 | `build/Update-Catalog.ps1` | Looks for new versions |
 | `build/Test-Window.mjs` | Clicks through the real window there, with a blocked network and without |
 
+Microsoft doesn't publish the `.intunewin` format. The end-to-end test reads a package made by Microsoft's own tool, and decrypts ours with .NET, to check that they match.
+
 ## How it knows an app is patched
 
 Each app in the catalog has one of three rules under `detect`, because an older version has to be found in the same place as the newest one:
@@ -83,5 +85,3 @@ A file version can be misleading. The Notepad++ 8.9.9.1 program calls itself "8.
 Every night, `.github/workflows/nightly.yml` looks for new versions in Microsoft's public winget catalog. It downloads each new installer from the vendor and checks that its SHA-256 is the one winget lists. Then it tests all the apps, each on a Windows machine of its own. A new version goes into the catalog on `main` only if its app passes.
 
 A failed run means that an app didn't pass, new version or not. A new version that only winget or only the vendor has so far gives a warning, and is tried again the next night.
-
-Microsoft doesn't publish the `.intunewin` format. The end-to-end test reads a package made by Microsoft's own tool, and decrypts ours with .NET, to check that they match.

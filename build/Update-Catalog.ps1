@@ -141,22 +141,19 @@ function Find-Update {
     finally { Remove-Item -LiteralPath $file -ErrorAction Ignore }
 }
 
-function Set-CatalogField {
+function Edit-CatalogText {
     # Changes the text, not the parsed JSON, so that nothing else in the file moves.
     param([string]$Text, [string]$AppId, $Fields)
     $app = [regex]::new("(?s)(?<=\n    \{\n)      `"id`": `"$([regex]::Escape($AppId))`".*?(?=\n    \})")
-    if ($app.Matches($Text).Count -ne 1) { throw "The catalog doesn't have one app called $AppId" }
-    $app.Replace($Text, {
-            param($found)
-            $block = $found.Value
-            foreach ($field in $Fields.GetEnumerator()) {
-                $line = [regex]::new("(?<=`"$($field.Key)`": `")[^`"]*")
-                if (-not $line.IsMatch($block)) { throw "$AppId has no $($field.Key)" }
-                $value = $field.Value
-                $block = $line.Replace($block, { $value }, 1)
-            }
-            $block
-        })
+    $found = $app.Matches($Text)
+    if ($found.Count -ne 1) { throw "The catalog doesn't have one app called $AppId" }
+    $block = $found[0].Value
+    foreach ($field in $Fields.GetEnumerator()) {
+        $value = [regex]::Match($block, "(?<=`"$($field.Key)`": `")[^`"]*")
+        if (-not $value.Success) { throw "$AppId has no $($field.Key)" }
+        $block = $block.Remove($value.Index, $value.Length).Insert($value.Index, $field.Value)
+    }
+    $Text.Remove($found[0].Index, $found[0].Length).Insert($found[0].Index, $block)
 }
 
 $Catalog = (Resolve-Path -LiteralPath $Catalog).Path
@@ -184,6 +181,6 @@ else {
 
 foreach ($appId in @($found.Keys)) {
     if ($Apply -and $appId -notin $Id) { continue }
-    $text = Set-CatalogField -Text $text -AppId $appId -Fields $found[$appId]
+    $text = Edit-CatalogText -Text $text -AppId $appId -Fields $found[$appId]
 }
 [System.IO.File]::WriteAllText($Catalog, $text)
