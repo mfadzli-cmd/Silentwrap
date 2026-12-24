@@ -69,6 +69,24 @@ try {
   const picture = (name) => page.screenshot({ path: join(screenshots, `${name}.png`) });
   const background = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
 
+  /** Windows can take a moment to use a changed proxy, so this checks again until it does. */
+  const checkNetworkUntil = async (wanted) => {
+    await click('Check my network');
+    for (let tries = 1; ; tries += 1) {
+      const result = page.getByRole('heading', { level: 2, name: /reach every address|had a problem/ });
+      await result.waitFor({ timeout: 60_000 });
+      const text = await result.textContent();
+      if (text === wanted) {
+        console.log(`      (Windows used the changed proxy at try ${tries})`);
+        return;
+      }
+      assert(tries < 20, `The network check still says "${text}".`);
+      await sleep(1000);
+      await click('Check again');
+      await page.getByText('Checking…').waitFor({ state: 'detached', timeout: 60_000 });
+    }
+  };
+
   await title(/Patch the apps/);
   await page.getByLabel('Theme').selectOption('light');
   assert.equal(await background(), 'rgb(244, 246, 250)');
@@ -91,6 +109,9 @@ try {
   await picture('export');
 
   setProxy(true);
+  await checkNetworkUntil('2 of 2 addresses had a problem');
+  await page.locator('.step', { hasText: 'Export' }).click();
+  assert.equal(await page.getByLabel('Save in').inputValue(), packages);
   await click('Make 1 package');
   await title('No package was made');
   await picture('blocked-list');
@@ -105,11 +126,8 @@ try {
   await picture('blocked');
   step('a blocked download gives a request that can be copied');
 
-  await click('Check my network');
-  await page.getByText('2 of 2 addresses had a problem').waitFor({ timeout: 60_000 });
   setProxy(false);
-  await click('Check again');
-  await page.getByText('This PC can reach every address').waitFor({ timeout: 60_000 });
+  await checkNetworkUntil('This PC can reach every address');
   await picture('network');
   step('the network check sees the block, and that it is gone');
 
