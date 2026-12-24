@@ -12,6 +12,8 @@ use crate::catalog::App;
 use crate::http::{Client, Failure, Response, Sink};
 
 const MAX_REDIRECTS: usize = 8;
+/// How often to ask for another mirror, for an app that is downloaded from one.
+const MIRROR_TRIES: usize = 4;
 
 /// Why a file couldn't be downloaded or used.
 #[derive(Debug)]
@@ -37,6 +39,8 @@ pub enum Problem {
     Certificate,
     /// The site answered, but not with the file.
     Status(u16),
+    /// The download ended before the whole file was there.
+    Cut,
     /// Not the file in the catalog. Holds the SHA-256 it has.
     WrongFile(String),
     /// A newer installer than the catalog's, from a vendor that only offers its
@@ -61,6 +65,7 @@ impl DownloadError {
             // Many networks answer with a "this is blocked" page.
             Problem::WrongFile(_) => !self.host.is_empty(),
             Problem::NewerVersion(_)
+            | Problem::Cut
             | Problem::Status(_)
             | Problem::Disk(_)
             | Problem::Cancelled
@@ -107,6 +112,7 @@ impl fmt::Display for DownloadError {
             Problem::Status(status) => {
                 write!(f, "{host} didn't send the file (status {status}).")
             }
+            Problem::Cut => write!(f, "The download from {host} stopped before the end."),
             Problem::WrongFile(sha256) if !host.is_empty() => write!(
                 f,
                 "What came from {host} isn't the file we tested, so it wasn't used. Your network may have replaced it, or the vendor changed it. Its SHA-256 is {sha256}."
@@ -192,6 +198,35 @@ fn fetch(
         return Ok(target);
     }
 
+    let (first_host, _) = split(&app.installer.url)?;
+    let tries = if app.installer.mirrors {
+        MIRROR_TRIES
+    } else {
+        1
+    };
+    let mut result = fetch_once(app, &target, progress, get);
+    for _ in 1..tries {
+        match &result {
+            // Mirrors can be down, behind, or cut a download short.
+            Err(e)
+                if e.host != first_host
+                    && !matches!(e.problem, Problem::Cancelled | Problem::Disk(_)) =>
+            {
+                result = fetch_once(app, &target, progress, get);
+            }
+            _ => break,
+        }
+    }
+    result.map(|()| target)
+}
+
+fn fetch_once(
+    app: &App,
+    target: &Path,
+    progress: &mut Progress,
+    get: &mut Get,
+) -> Result<(), DownloadError> {
+    let folder = target.parent().unwrap_or(Path::new("."));
     let mut url = app.installer.url.clone();
     for _ in 0..=MAX_REDIRECTS {
         let (host, path) = split(&url)?;
@@ -208,11 +243,13 @@ fn fetch(
         let mut sha = Sha256::new();
         let mut start = Vec::new();
         let mut done = 0u64;
+        let mut full_size = None;
         let mut cancelled = false;
         let answer = get(host, path, &mut |bytes, size| {
             sha.update(bytes);
             keep_start(&mut start, bytes);
             done += bytes.len() as u64;
+            full_size = size;
             if progress(done, size).is_break() {
                 cancelled = true;
                 return Err(io::ErrorKind::Interrupted.into());
@@ -226,9 +263,12 @@ fn fetch(
 
         match (answer.status, answer.location) {
             (200, _) => {
+                if full_size.is_some_and(|size| done < size) {
+                    return Err(error(Problem::Cut, None));
+                }
                 check_hash(app, sha, &start, host)?;
-                partial.persist(&target).map_err(|e| disk(e.error))?;
-                return Ok(target);
+                partial.persist(target).map_err(|e| disk(e.error))?;
+                return Ok(());
             }
             (301 | 302 | 303 | 307 | 308, Some(to)) => {
                 url = if to.starts_with('/') && !to.starts_with("//") {
@@ -433,6 +473,46 @@ mod tests {
             offline,
         )
         .unwrap();
+    }
+
+    #[test]
+    fn a_bad_mirror_is_followed_by_another_one() {
+        let mut app = app();
+        // What each mirror sends, and the size it promises.
+        let mirrors: [(&[u8], usize); 3] = [(b"the ins", 13), (b"an old file", 11), (FILE, 13)];
+        let fetch_with = |app: &App| {
+            let folder = tempfile::tempdir().unwrap();
+            let mut asked = 0;
+            let result = fetch(
+                app,
+                folder.path(),
+                &mut |_, _| ControlFlow::Continue(()),
+                &mut |host, _, sink| {
+                    if host == "vendor.example" {
+                        asked += 1;
+                        return Ok(Response {
+                            status: 302,
+                            location: Some("https://mirror.example/app.exe".into()),
+                        });
+                    }
+                    let (body, size) = mirrors[asked - 1];
+                    sink(body, Some(size as u64)).map_err(Failure::Write)?;
+                    Ok(Response {
+                        status: 200,
+                        location: None,
+                    })
+                },
+            );
+            (result.map(|file| fs::read(file).unwrap()), asked)
+        };
+        let (result, asked) = fetch_with(&app);
+        assert!(matches!(result.unwrap_err().problem, Problem::Cut));
+        assert_eq!(asked, 1);
+
+        app.installer.mirrors = true;
+        let (result, asked) = fetch_with(&app);
+        assert_eq!(result.unwrap(), FILE);
+        assert_eq!(asked, 3);
     }
 
     #[test]

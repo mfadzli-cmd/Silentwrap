@@ -161,8 +161,14 @@ function Install-Older {
     param($App, [hashtable]$Older, [string]$Folder)
     $extension = [System.IO.Path]::GetExtension($App.installer.file_name)
     $file = Join-Path $Folder "older$extension"
-    Invoke-WebRequest -Uri $Older.Url -OutFile $file -UseBasicParsing
-    $hash = (Get-FileHash -LiteralPath $file).Hash
+    # A mirror can cut a download short, so ask again for one of those.
+    $tries = if (Get-Optional $App.installer 'mirrors') { 4 } else { 1 }
+    foreach ($try in 1..$tries) {
+        Invoke-WebRequest -Uri $Older.Url -OutFile $file -UseBasicParsing
+        $hash = (Get-FileHash -LiteralPath $file).Hash
+        if ($hash -eq $Older.Sha256) { break }
+        Write-Output "      try $try gave $((Get-Item -LiteralPath $file).Length) bytes with SHA-256 $hash"
+    }
     if ($hash -ne $Older.Sha256) { throw "The older installer isn't the expected file. Its SHA-256 is $hash" }
     if ($extension -eq '.msi') { $run = 'msiexec.exe', "/i `"$file`" /qn /norestart" }
     else { $run = $file, $App.install_args }
