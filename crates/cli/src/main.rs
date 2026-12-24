@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::io::{self, IsTerminal, Write};
 use std::ops::ControlFlow;
 use std::path::PathBuf;
@@ -33,7 +34,8 @@ enum Command {
         /// Use an installer you already have instead of downloading it
         #[arg(long)]
         file: Option<PathBuf>,
-        /// Turn on one of the app's options. Can be used more than once
+        /// Turn on one of the app's options. Can be used more than once.
+        /// Options that need a file of yours take ID=FILE
         #[arg(long = "option", value_name = "ID")]
         options: Vec<String>,
         /// Also install the app on PCs that don't have it
@@ -77,7 +79,9 @@ fn run(command: Command) -> Result<(), Box<dyn std::error::Error>> {
                     app.id, app.name, app.version, app.tested
                 );
                 for option in &app.options {
-                    println!("{:<24}  --option {:<16}{}", "", option.id, option.label);
+                    let value = if option.file.is_some() { "=FILE" } else { "" };
+                    let id = format!("{}{value}", option.id);
+                    println!("{:<24}  --option {id:<21}{}", "", option.label);
                 }
             }
         }
@@ -94,8 +98,20 @@ fn run(command: Command) -> Result<(), Box<dyn std::error::Error>> {
                 Some(file) => file,
                 None => get(app).map_err(|e| explain(app, &e))?,
             };
+            let mut files = BTreeMap::new();
+            let options = options
+                .into_iter()
+                .map(|option| match option.split_once('=') {
+                    Some((id, file)) => {
+                        files.insert(id.to_owned(), PathBuf::from(file));
+                        id.to_owned()
+                    }
+                    None => option,
+                })
+                .collect();
             let choices = Choices {
                 options,
+                files,
                 audience: if everyone {
                     Audience::Everyone
                 } else {

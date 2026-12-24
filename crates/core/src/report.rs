@@ -1,6 +1,6 @@
 //! The page an admin can attach to a change request.
 
-use crate::catalog::{App, AppOption};
+use crate::catalog::{App, AppOption, Check};
 use crate::commands;
 use crate::package::{Audience, Choices};
 
@@ -21,6 +21,7 @@ pub fn html(app: &App, choices: &Choices, options: &[&AppOption]) -> String {
         Audience::Everyone => "Every PC it is assigned to",
     };
 
+    let at_least = app.detect_version();
     let mut rows = vec![
         ("App", format!("{} {}", app.name, app.version)),
         ("Publisher", app.publisher.clone()),
@@ -29,10 +30,16 @@ pub fn html(app: &App, choices: &Choices, options: &[&AppOption]) -> String {
         ("Installs with", commands::install_line(app, options)),
         (
             "Detected by",
-            format!(
-                "HKEY_LOCAL_MACHINE\\{}, {} at {} or later",
-                app.registry.key, app.registry.version_value, app.version
-            ),
+            match app.is_patched() {
+                Check::KeyExists(key) => format!("HKEY_LOCAL_MACHINE\\{key}"),
+                Check::KeyVersion(key, value) => {
+                    format!("HKEY_LOCAL_MACHINE\\{key}, {value} at {at_least} or later")
+                }
+                Check::FileExists(folder, name) => format!("%ProgramFiles%\\{folder}\\{name}"),
+                Check::FileVersion(folder, name) => {
+                    format!("%ProgramFiles%\\{folder}\\{name}, version {at_least} or later")
+                }
+            },
         ),
         ("Which PCs get it", audience.to_owned()),
     ];

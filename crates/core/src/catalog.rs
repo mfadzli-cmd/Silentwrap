@@ -27,10 +27,15 @@ pub struct App {
     /// The day this version last passed the install and uninstall test, as YYYY-MM-DD.
     pub tested: String,
     pub installer: Installer,
-    /// The switches that make the installer silent.
+    /// For an .exe, the switches that make it silent. For an .msi, extra
+    /// properties, because Silentwrap already adds the silent switches.
+    #[serde(default)]
     pub install_args: String,
     pub uninstall: Uninstall,
-    pub registry: Registry,
+    pub detect: Detect,
+    /// The version to detect, when the app calls itself something else than
+    /// `version`: 7-Zip 26.06 is 26.6 in its program file.
+    pub detect_version: Option<String>,
     #[serde(default)]
     pub options: Vec<AppOption>,
 }
@@ -44,36 +49,86 @@ pub struct Installer {
     pub sha256: String,
     /// Every host the download goes through, redirects included.
     pub hosts: Vec<String>,
+    /// The download ends at one of many mirrors, which `hosts` can't list.
+    #[serde(default)]
+    pub mirrors: bool,
+    /// The address always gives the vendor's newest version, so the file stops
+    /// matching `sha256` on the day of a release.
+    #[serde(default)]
+    pub newest_only: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Uninstall {
-    /// May start with `%ProgramW6432%`. `%ProgramFiles%` is refused, because
-    /// Intune runs commands in a 32-bit process, where it means Program Files (x86).
-    pub program: String,
-    pub args: String,
+#[serde(untagged, deny_unknown_fields)]
+pub enum Uninstall {
+    /// The product code of an .msi, with its braces.
+    Msi { msi_product: String },
+    Program {
+        /// May start with `%ProgramW6432%`. `%ProgramFiles%` is refused, because
+        /// Intune runs commands in a 32-bit process, where it means Program Files (x86).
+        program: String,
+        args: String,
+    },
 }
 
-/// Where the installed app and its version are found, under the 64-bit view of
-/// `HKEY_LOCAL_MACHINE`.
+/// Where the installed app and its version are found, on 64-bit Windows.
 ///
-/// The registry is used and not the program's file version, because a vendor's
-/// file version can sort wrongly: Notepad++ 8.9.9.1 calls itself "8.991" and
-/// 8.9.9 calls itself "8.99", which compares as newer than 8.9.9.1.
+/// The app has to be found in the same place whatever its version, because the
+/// packages update older ones.
 #[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Registry {
-    pub key: String,
-    pub version_value: String,
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum Detect {
+    /// A key under the 64-bit view of `HKEY_LOCAL_MACHINE`, and its value with
+    /// the version. Most .msi files can't use this, because their key has the
+    /// product code, which is new in every version.
+    Registry { key: String, version_value: String },
+    /// The file version of a program in the 64-bit Program Files. Check that
+    /// it sorts: Notepad++ 8.9.9.1 calls itself "8.991" and 8.9.9 calls itself
+    /// "8.99", which compares as newer.
+    File { folder: String, name: String },
+    /// For an .msi whose program has text in its file version, such as
+    /// "Release 0.85". The program shows that some version is there, and the
+    /// product code shows that it is this one. A PC with a newer version than
+    /// the catalog counts as not having this one.
+    Msi { folder: String, name: String },
 }
 
+/// Something to look for on a PC. See [`Detect`] for the places.
+#[derive(Debug)]
+pub enum Check<'a> {
+    KeyExists(String),
+    /// A key, and its value with the version.
+    KeyVersion(String, &'a str),
+    /// A folder and a file name.
+    FileExists(&'a str, &'a str),
+    FileVersion(&'a str, &'a str),
+}
+
+/// Something the admin can choose. It does one or more of these things.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AppOption {
     pub id: String,
     pub label: String,
+    /// Added to the install command.
+    #[serde(default)]
     pub install_args: String,
+    /// Shortcuts to delete from the shared desktop after installing.
+    #[serde(default)]
+    pub remove_shortcuts: Vec<String>,
+    /// A file from the admin that goes to every PC, such as a licence.
+    pub file: Option<OptionFile>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OptionFile {
+    /// What to ask for, such as "licence file".
+    pub label: String,
+    /// The folder on each PC, under `%ProgramData%`.
+    pub folder: String,
+    /// The name it gets there. The admin's file must have the same extension.
+    pub name: String,
 }
 
 #[derive(Debug)]
@@ -125,37 +180,119 @@ impl App {
             .collect()
     }
 
+    /// Notepad++, for tests.
+    #[cfg(test)]
+    pub fn sample() -> Self {
+        let app = Catalog::built_in().find("notepad-plus-plus").cloned();
+        app.expect("the catalog has Notepad++")
+    }
+
+    pub fn is_msi(&self) -> bool {
+        self.installer
+            .file_name
+            .to_ascii_lowercase()
+            .ends_with(".msi")
+    }
+
+    /// What shows that some version of the app is installed.
+    pub fn is_present(&self) -> Check<'_> {
+        match &self.detect {
+            Detect::Registry { key, .. } => Check::KeyExists(key.clone()),
+            Detect::File { folder, name } | Detect::Msi { folder, name } => {
+                Check::FileExists(folder, name)
+            }
+        }
+    }
+
+    /// What shows that this version, or usually a newer one, is installed.
+    pub fn is_patched(&self) -> Check<'_> {
+        match (&self.detect, &self.uninstall) {
+            (Detect::Registry { key, version_value }, _) => {
+                Check::KeyVersion(key.clone(), version_value)
+            }
+            (Detect::Msi { .. }, Uninstall::Msi { msi_product }) => Check::KeyExists(format!(
+                "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{msi_product}"
+            )),
+            (Detect::File { folder, name } | Detect::Msi { folder, name }, _) => {
+                Check::FileVersion(folder, name)
+            }
+        }
+    }
+
+    /// The version that detection compares with.
+    pub fn detect_version(&self) -> &str {
+        self.detect_version.as_deref().unwrap_or(&self.version)
+    }
+
     fn check(&self) -> Result<(), String> {
         plain("id", &self.id)?;
         plain("name", &self.name)?;
         plain("publisher", &self.publisher)?;
         plain("tested", &self.tested)?;
-        plain("installer.file_name", &self.installer.file_name)?;
-        plain("install_args", &self.install_args)?;
-        plain("uninstall.args", &self.uninstall.args)?;
-        plain("registry.key", &self.registry.key)?;
-        plain("registry.version_value", &self.registry.version_value)?;
+        file_name("installer.file_name", &self.installer.file_name)?;
+        optional("install_args", &self.install_args)?;
+        if self.install_args.is_empty() && !self.is_msi() {
+            return Err("install_args is empty, so the installer wouldn't be silent".into());
+        }
+
+        match &self.uninstall {
+            Uninstall::Msi { msi_product } => {
+                let guid = msi_product
+                    .strip_prefix('{')
+                    .and_then(|p| p.strip_suffix('}'))
+                    .unwrap_or_default();
+                if guid.len() != 36 || !guid.chars().all(|c| c.is_ascii_hexdigit() || c == '-') {
+                    return Err("uninstall.msi_product must be a product code in braces".into());
+                }
+            }
+            Uninstall::Program { program, args } => {
+                let rest = program.strip_prefix("%ProgramW6432%").unwrap_or(program);
+                plain("uninstall.program", rest)?;
+                plain("uninstall.args", args)?;
+            }
+        }
+        match &self.detect {
+            Detect::Registry { key, version_value } => {
+                plain("detect.registry.key", key)?;
+                plain("detect.registry.version_value", version_value)?;
+            }
+            Detect::File { folder, name } | Detect::Msi { folder, name } => {
+                plain("detect.file.folder", folder)?;
+                file_name("detect.file.name", name)?;
+            }
+        }
+        if matches!(self.detect, Detect::Msi { .. })
+            && !matches!(self.uninstall, Uninstall::Msi { .. })
+        {
+            return Err("detect.msi needs uninstall.msi_product".into());
+        }
         for option in &self.options {
             plain("options.id", &option.id)?;
             plain("options.label", &option.label)?;
-            plain("options.install_args", &option.install_args)?;
+            optional("options.install_args", &option.install_args)?;
+            for name in &option.remove_shortcuts {
+                file_name("options.remove_shortcuts", name)?;
+                if !name.ends_with(".lnk") {
+                    return Err("options.remove_shortcuts must end with .lnk".into());
+                }
+            }
+            if let Some(file) = &option.file {
+                plain("options.file.label", &file.label)?;
+                plain("options.file.folder", &file.folder)?;
+                file_name("options.file.name", &file.name)?;
+                if file.folder.contains("..") {
+                    return Err("options.file.folder must stay under ProgramData".into());
+                }
+            }
         }
 
-        let program = &self.uninstall.program;
-        plain(
-            "uninstall.program",
-            program.strip_prefix("%ProgramW6432%").unwrap_or(program),
-        )?;
-
-        let parts: Vec<_> = self.version.split('.').collect();
-        if !(2..=4).contains(&parts.len()) || parts.iter().any(|p| p.parse::<u32>().is_err()) {
-            return Err(format!(
-                "version '{}' must be 2 to 4 numbers with dots between them",
-                self.version
-            ));
-        }
-        if self.installer.file_name.contains(['/', '\\', ':']) {
-            return Err("installer.file_name must be a name without a folder".into());
+        for version in [self.version.as_str(), self.detect_version()] {
+            let parts: Vec<_> = version.split('.').collect();
+            if !(2..=4).contains(&parts.len()) || parts.iter().any(|p| p.parse::<u32>().is_err()) {
+                return Err(format!(
+                    "version '{version}' must be 2 to 4 numbers with dots between them"
+                ));
+            }
         }
         if !self.installer.url.starts_with("https://")
             || self
@@ -186,6 +323,22 @@ fn plain(field: &str, text: &str) -> Result<(), String> {
         None if text.trim().is_empty() => Err(format!("{field} is empty")),
         None => Ok(()),
     }
+}
+
+fn optional(field: &str, text: &str) -> Result<(), String> {
+    if text.is_empty() {
+        Ok(())
+    } else {
+        plain(field, text)
+    }
+}
+
+fn file_name(field: &str, text: &str) -> Result<(), String> {
+    plain(field, text)?;
+    if text.contains(['/', '\\', ':']) {
+        return Err(format!("{field} must be a name without a folder"));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

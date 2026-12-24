@@ -146,7 +146,7 @@ try {
   writeFileSync(wrong, 'not the installer');
   const useFile = (file) => page.evaluate(
     ([file, folder]) => window.__TAURI__.core
-      .invoke('make_from_file', { job: { id: 'notepad-plus-plus', options: [], everyone: false }, to: 'folder', folder, file })
+      .invoke('make_from_file', { job: { id: 'notepad-plus-plus', options: [], files: {}, everyone: false }, to: 'folder', folder, file })
       .catch((error) => `refused: ${error}`),
     [file, join(work, 'From file')],
   );

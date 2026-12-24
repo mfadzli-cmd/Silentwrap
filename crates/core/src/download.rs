@@ -39,6 +39,9 @@ pub enum Problem {
     Status(u16),
     /// Not the file in the catalog. Holds the SHA-256 it has.
     WrongFile(String),
+    /// A newer installer than the catalog's, from a vendor that only offers its
+    /// newest one. Holds the SHA-256 it has.
+    NewerVersion(String),
     Disk(io::Error),
     /// The caller's progress function stopped it.
     Cancelled,
@@ -57,7 +60,11 @@ impl DownloadError {
             | Problem::Certificate => true,
             // Many networks answer with a "this is blocked" page.
             Problem::WrongFile(_) => !self.host.is_empty(),
-            Problem::Status(_) | Problem::Disk(_) | Problem::Cancelled | Problem::Other(_) => false,
+            Problem::NewerVersion(_)
+            | Problem::Status(_)
+            | Problem::Disk(_)
+            | Problem::Cancelled
+            | Problem::Other(_) => false,
         }
     }
 
@@ -108,6 +115,10 @@ impl fmt::Display for DownloadError {
                 f,
                 "This isn't the file we tested, so it wasn't used. Its SHA-256 is {sha256}."
             ),
+            Problem::NewerVersion(sha256) => write!(
+                f,
+                "This looks like a newer version than the one we tested, so it wasn't used. The vendor only offers its newest version. A newer Silentwrap may support it. Its SHA-256 is {sha256}."
+            ),
             Problem::Cancelled => f.write_str("The download was cancelled."),
             Problem::Disk(e) => write!(f, "The file couldn't be read or saved: {e}"),
             Problem::Other(e) => write!(f, "The download from {host} failed: {e}."),
@@ -155,6 +166,7 @@ pub fn check_file(app: &App, file: &Path) -> Result<(), DownloadError> {
     };
     let mut input = File::open(file).map_err(disk)?;
     let mut sha = Sha256::new();
+    let mut start = Vec::new();
     let mut buffer = vec![0u8; 64 * 1024];
     loop {
         let read = input.read(&mut buffer).map_err(disk)?;
@@ -162,8 +174,9 @@ pub fn check_file(app: &App, file: &Path) -> Result<(), DownloadError> {
             break;
         }
         sha.update(&buffer[..read]);
+        keep_start(&mut start, &buffer[..read]);
     }
-    check_hash(app, sha, "")
+    check_hash(app, sha, &start, "")
 }
 
 type Get<'a> = dyn FnMut(&str, &str, &mut Sink) -> Result<Response, Failure> + 'a;
@@ -193,10 +206,12 @@ fn fetch(
         // Deleted by itself unless it turns out to be the right file.
         let mut partial = tempfile::NamedTempFile::new_in(folder).map_err(disk)?;
         let mut sha = Sha256::new();
+        let mut start = Vec::new();
         let mut done = 0u64;
         let mut cancelled = false;
         let answer = get(host, path, &mut |bytes, size| {
             sha.update(bytes);
+            keep_start(&mut start, bytes);
             done += bytes.len() as u64;
             if progress(done, size).is_break() {
                 cancelled = true;
@@ -211,7 +226,7 @@ fn fetch(
 
         match (answer.status, answer.location) {
             (200, _) => {
-                check_hash(app, sha, host)?;
+                check_hash(app, sha, &start, host)?;
                 partial.persist(&target).map_err(|e| disk(e.error))?;
                 return Ok(target);
             }
@@ -235,13 +250,28 @@ fn fetch(
     })
 }
 
-fn check_hash(app: &App, sha: Sha256, host: &str) -> Result<(), DownloadError> {
+const MSI: &[u8] = b"\xD0\xCF\x11\xE0";
+const EXE: &[u8] = b"MZ";
+
+/// Keeps the first bytes, which say what kind of file it is.
+fn keep_start(start: &mut Vec<u8>, bytes: &[u8]) {
+    let missing = MSI.len() - start.len();
+    start.extend(bytes.iter().take(missing));
+}
+
+fn check_hash(app: &App, sha: Sha256, start: &[u8], host: &str) -> Result<(), DownloadError> {
     let actual: String = sha.finalize().iter().map(|b| format!("{b:02x}")).collect();
     if actual == app.installer.sha256 {
         Ok(())
     } else {
+        // A "this is blocked" page isn't an installer.
+        let installer = start.starts_with(MSI) || start.starts_with(EXE);
         Err(DownloadError {
-            problem: Problem::WrongFile(actual),
+            problem: if app.installer.newest_only && installer {
+                Problem::NewerVersion(actual)
+            } else {
+                Problem::WrongFile(actual)
+            },
             host: host.to_owned(),
             code: None,
         })
@@ -275,12 +305,11 @@ pub(crate) fn split(url: &str) -> Result<(&str, &str), DownloadError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::catalog::Catalog;
 
     const FILE: &[u8] = b"the installer";
 
     fn app() -> App {
-        let mut app = Catalog::built_in().apps.remove(0);
+        let mut app = App::sample();
         app.installer.url = "https://vendor.example/app.exe".into();
         app.installer.sha256 = Sha256::digest(FILE)
             .iter()
@@ -404,5 +433,19 @@ mod tests {
             offline,
         )
         .unwrap();
+    }
+
+    #[test]
+    fn a_newer_installer_is_not_called_a_blocked_download() {
+        let mut app = app();
+        app.installer.newest_only = true;
+        let problem = |start: &[u8]| {
+            let folder = tempfile::tempdir().unwrap();
+            let file = folder.path().join("file");
+            fs::write(&file, start).unwrap();
+            check_file(&app, &file).unwrap_err().problem
+        };
+        assert!(matches!(problem(MSI), Problem::NewerVersion(_)));
+        assert!(matches!(problem(b"<html>"), Problem::WrongFile(_)));
     }
 }

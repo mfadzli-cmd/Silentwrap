@@ -105,6 +105,19 @@ fn request_at(apps: &[&App], problems: &[&DownloadError], now: &str) -> String {
         names.join(", ")
     );
     list(&mut text, "Addresses:", &hosts);
+    let mirrored: Vec<_> = apps
+        .iter()
+        .filter(|a| a.installer.mirrors)
+        .map(|a| a.name.as_str())
+        .collect();
+    if !mirrored.is_empty() {
+        let _ = writeln!(
+            text,
+            "{:<12}and the mirror it is sent on to, for {}. It changes, so sending us the file can be easier.",
+            "",
+            mirrored.join(", ")
+        );
+    }
     text.push_str("Port:       443 (HTTPS), outbound\n");
     text.push_str("Needed by:  only the PC that runs Silentwrap\n");
     let what: Vec<_> = problems.iter().map(|p| p.to_string()).collect();
@@ -143,7 +156,6 @@ fn list(text: &mut String, label: &str, items: &[&str]) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::catalog::Catalog;
 
     fn answer(status: u16) -> Result<Response, Failure> {
         Ok(Response {
@@ -154,7 +166,7 @@ mod tests {
 
     #[test]
     fn asks_each_address_once_and_names_the_apps_that_need_it() {
-        let app = Catalog::built_in().apps.remove(0);
+        let app = App::sample();
         let mut other = app.clone();
         other.name = "Other".into();
         other.installer.url = "https://other.example/a.exe".into();
@@ -192,7 +204,7 @@ mod tests {
 
     #[test]
     fn a_refused_installer_or_a_proxy_sign_in_is_a_problem() {
-        let app = &Catalog::built_in().apps[0];
+        let app = &App::sample();
         let refused = check_with(&[app], &|_, _| answer(403));
         assert!(matches!(
             refused[0].result.as_ref().unwrap_err().problem,
@@ -204,7 +216,7 @@ mod tests {
 
     #[test]
     fn the_request_has_what_a_security_team_needs() {
-        let app = &Catalog::built_in().apps[0];
+        let app = &App::sample();
         let problem = DownloadError {
             problem: Problem::CannotConnect,
             host: "new-cdn.example".into(),
@@ -234,7 +246,7 @@ SHA-256: ce3267f5c4e7e42f847e00f4b20234da6150647203033cdde34a69593efc3152
 
     #[test]
     fn an_untrusted_certificate_asks_to_skip_inspection() {
-        let app = &Catalog::built_in().apps[0];
+        let app = &App::sample();
         let problem = DownloadError {
             problem: Problem::Certificate,
             host: "github.com".into(),
