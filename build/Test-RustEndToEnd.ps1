@@ -22,6 +22,9 @@ The silentwrap.exe to test.
 
 .PARAMETER Id
 The apps to test. Without it, all of them.
+
+.PARAMETER Passed
+A file to write the ids of the apps that passed to.
 #>
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidGlobalVars', '', Justification = 'The stand-ins for Configuration Manager run in a shell of their own and share what they were called with.')]
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'The stand-ins only need the parameter names.')]
@@ -30,7 +33,9 @@ param(
     [Parameter(Mandatory)]
     [string]$Silentwrap,
 
-    [string[]]$Id
+    [string[]]$Id,
+
+    [string]$Passed
 )
 
 Set-StrictMode -Version Latest
@@ -97,6 +102,26 @@ function Invoke-Silentwrap {
     $ErrorActionPreference = 'Continue'
     & $Silentwrap @args 2>&1 | ForEach-Object { Write-Verbose "$_" -Verbose }
     if ($LASTEXITCODE -ne 0) { throw "silentwrap $args ended with exit code $LASTEXITCODE" }
+}
+
+function Get-DownloadHost {
+    # Every host on the way to the file. Only asks for the headers.
+    param([string]$Url)
+    $handler = [System.Net.Http.HttpClientHandler]::new()
+    $handler.AllowAutoRedirect = $false
+    $client = [System.Net.Http.HttpClient]::new($handler)
+    $client.DefaultRequestHeaders.UserAgent.ParseAdd('Silentwrap')
+    $next = [uri]$Url
+    try {
+        while ($next) {
+            $next.Host
+            $answer = $client.GetAsync($next, [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead).GetAwaiter().GetResult()
+            $location = $answer.Headers.Location
+            $answer.Dispose()
+            $next = if ($location) { [uri]::new($next, $location) }
+        }
+    }
+    finally { $client.Dispose() }
 }
 
 function Get-FolderHash {
@@ -391,6 +416,12 @@ foreach ($app in $catalog.apps) {
     $sccm = (Get-ChildItem -LiteralPath (Join-Path $out 'sccm') -Directory).FullName
     $package = (Get-ChildItem -LiteralPath (Join-Path $out 'intune') -Recurse -Filter '*.intunewin').FullName
 
+    # The addresses that Silentwrap tells people to allow.
+    $used = @(Get-DownloadHost $app.installer.url)
+    if (Get-Optional $app.installer 'mirrors') { $used = @($used | Select-Object -SkipLast 1) }
+    $missing = @($used | Where-Object { $_ -notin $app.installer.hosts })
+    Assert-True ($missing.Count -eq 0) "the catalog lists every address the download uses ($($used -join ', '))$($missing | ForEach-Object { ", but not $_" })"
+
     # The .intunewin file, both ways round.
     $source = Join-Path $sccm 'Source'
     $expected = Get-FolderHash $source
@@ -448,6 +479,8 @@ foreach ($app in $catalog.apps) {
     # A failing uninstall must not look like success.
     $exit = Invoke-LikeIntune -Folder $folder -Command 'uninstall.cmd'
     Assert-True ($exit -ne 0) "uninstall.cmd fails when there is nothing to uninstall (exit code $exit)"
+
+    if ($Passed) { Add-Content -LiteralPath $Passed -Value $app.id }
 }
 
 Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue

@@ -1,0 +1,49 @@
+name: Test apps
+
+# Packages, installs, updates and uninstalls each app on a machine of its own.
+# Needs the artifact "silentwrap", with silentwrap.exe and the catalog it was
+# built with. Each app that passes leaves an artifact called "passed-ID".
+on:
+  workflow_call:
+    inputs:
+      apps:
+        description: The apps' ids, as a JSON list
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  app:
+    name: App (${{ matrix.id }})
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        id: ${{ fromJson(inputs.apps) }}
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      SILENTWRAP_DISPOSABLE_MACHINE: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: silentwrap
+          path: built
+
+      - name: Package, install, update and uninstall it
+        run: |
+          Copy-Item built/catalog/catalog.json catalog/catalog.json
+          ./build/Test-RustEndToEnd.ps1 -Silentwrap built/target/release/silentwrap.exe -Id '${{ matrix.id }}' -Passed passed.txt
+
+      - name: Remember that it passed
+        if: hashFiles('passed.txt') != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: passed-${{ matrix.id }}
+          path: passed.txt
+          retention-days: 1
