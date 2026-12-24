@@ -3,6 +3,7 @@
 //   npm install --no-save playwright-core
 //   node build/Test-Window.mjs target/release/silentwrap-app.exe [folder for screenshots]
 //
+// The program has to be built with a debugging port: see .github/workflows/rust.yml.
 // It changes the proxy of the current Windows user for a moment, so it only runs
 // where SILENTWRAP_DISPOSABLE_MACHINE is 1.
 
@@ -35,8 +36,6 @@ const app = spawn(resolve(exe), {
     ...process.env,
     // An empty folder, so the installer really is downloaded.
     LOCALAPPDATA: work,
-    WEBVIEW2_USER_DATA_FOLDER: join(work, 'WebView2'),
-    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT}`,
   },
   stdio: 'inherit',
 });

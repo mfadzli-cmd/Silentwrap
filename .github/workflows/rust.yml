@@ -69,7 +69,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Build
-        run: cargo build --release --locked --package silentwrap-app
+        # The test talks to the window through a debugging port. WebView2 ignores
+        # WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS for administrators, which GitHub's
+        # machines run as, so the port is built into this copy of the program.
+        run: |
+          $config = Get-Content crates/app/tauri.conf.json -Raw | ConvertFrom-Json -AsHashtable
+          $config.app.windows[0].additionalBrowserArgs =
+            '--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --remote-debugging-port=9333'
+          $env:TAURI_CONFIG = $config | ConvertTo-Json -Depth 10 -Compress
+          cargo build --release --locked --package silentwrap-app --features tauri/custom-protocol
 
       - name: Install the browser driver
         run: npm install --no-save --no-package-lock playwright-core@1.66.1
