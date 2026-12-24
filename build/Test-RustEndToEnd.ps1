@@ -164,7 +164,8 @@ function Install-Older {
     # A mirror can cut a download short, so ask again for one of those.
     $tries = if (Get-Optional $App.installer 'mirrors') { 4 } else { 1 }
     foreach ($try in 1..$tries) {
-        Invoke-WebRequest -Uri $Older.Url -OutFile $file -UseBasicParsing
+        # By default this says it's a browser, and VideoLAN shows browsers a page instead.
+        Invoke-WebRequest -Uri $Older.Url -OutFile $file -UseBasicParsing -UserAgent 'Silentwrap'
         $hash = (Get-FileHash -LiteralPath $file).Hash
         if ($hash -eq $Older.Sha256) { break }
         Write-Output "      try $try gave $((Get-Item -LiteralPath $file).Length) bytes with SHA-256 $hash"
