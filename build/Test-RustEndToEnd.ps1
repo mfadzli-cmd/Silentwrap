@@ -327,27 +327,33 @@ function Get-SharedShortcut {
 function Test-Install {
     # Installs, detects and uninstalls the package in $Folder.
     param($App, [string]$Folder, [switch]$WithOptions)
-    $shortcuts = @(Get-SharedShortcut)
+    $hasShortcutOption = 'no-desktop-shortcut' -in @($App.options | ForEach-Object { $_.id })
     $exit = Invoke-LikeIntune -Folder $Folder -Command 'install.cmd'
     Assert-True ($exit -in 0, 3010) "install.cmd ended with exit code $exit"
     $after = Get-InstalledVersion $App
     Assert-True ($after -and $after -ge [version](Get-DetectVersion $App)) "version $after is detected after installing"
 
-    $new = @(Get-SharedShortcut | Where-Object { $_ -notin $shortcuts })
+    $shortcuts = @(Get-SharedShortcut)
     if ($WithOptions) {
-        if ('no-desktop-shortcut' -in $App.options.id) {
-            Assert-True (-not $new) "no desktop shortcut is added ($($new -join ', '))"
-        }
         foreach ($file in $App.options | ForEach-Object { Get-Optional $_ 'file' }) {
             $copied = Join-Path $env:ProgramData "$($file.folder)\$($file.name)"
             Assert-True ((Get-Content -LiteralPath $copied) -eq 'A pretend licence') "$copied is on the PC"
         }
     }
-    else { Write-Output "      new desktop shortcuts: $($new -join ', ')" }
 
     $exit = Invoke-LikeIntune -Folder $Folder -Command 'uninstall.cmd'
     Assert-True ($exit -in 0, 3010) "uninstall.cmd ended with exit code $exit"
     Assert-True ($null -eq (Get-InstalledVersion $App)) 'the app is gone after uninstalling'
+
+    # The app's own shortcuts are the ones that went away with it.
+    $left = @(Get-SharedShortcut)
+    $own = @($shortcuts | Where-Object { $_ -notin $left })
+    if ($hasShortcutOption -and $WithOptions) {
+        Assert-True (-not $own) "the option left out the desktop shortcuts ($($own -join ', '))"
+    }
+    elseif ($hasShortcutOption) {
+        Assert-True ($own) "without the option there are desktop shortcuts ($($own -join ', '))"
+    }
 }
 
 Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
