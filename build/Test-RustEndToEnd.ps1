@@ -100,7 +100,8 @@ function Assert-True {
 function Invoke-Silentwrap {
     # A native command's error stream must not stop the script by itself.
     $ErrorActionPreference = 'Continue'
-    & $Silentwrap @args 2>&1 | ForEach-Object { Write-Verbose "$_" -Verbose }
+    # The app list to test is the one in this repository, not the published one.
+    & $Silentwrap --no-update @args 2>&1 | ForEach-Object { Write-Verbose "$_" -Verbose }
     if ($LASTEXITCODE -ne 0) { throw "silentwrap $args ended with exit code $LASTEXITCODE" }
 }
 

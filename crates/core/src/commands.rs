@@ -114,7 +114,7 @@ mod tests {
 
     #[test]
     fn install_runs_the_installer_next_to_the_batch_file() {
-        let catalog = Catalog::built_in();
+        let catalog = Catalog::sample();
         let app = catalog.find("notepad-plus-plus").unwrap();
         let options: Vec<_> = app.options.iter().take(1).collect();
         assert_eq!(
@@ -128,7 +128,7 @@ mod tests {
 
     #[test]
     fn msi_options_run_after_the_install_and_keep_its_exit_code() {
-        let catalog = Catalog::built_in();
+        let catalog = Catalog::sample();
         let app = catalog.find("winzip").unwrap();
         let options: Vec<_> = app.options.iter().collect();
         let cmd = install_cmd(app, &options);

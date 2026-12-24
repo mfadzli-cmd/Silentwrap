@@ -9,7 +9,7 @@
 
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -19,6 +19,10 @@ assert.equal(process.env.SILENTWRAP_DISPOSABLE_MACHINE, '1', 'This test only run
 const [exe, screenshots = 'screenshots'] = process.argv.slice(2);
 const PORT = 9333;
 const PROXY_KEY = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings';
+
+const { apps } = JSON.parse(readFileSync(new URL('../catalog/catalog.json', import.meta.url), 'utf8'));
+const notepad = apps.find((app) => app.id === 'notepad-plus-plus');
+const packageName = `Notepad++_${notepad.version}`;
 
 const work = mkdtempSync(join(tmpdir(), 'silentwrap-window-'));
 const packages = join(work, 'Packages');
@@ -31,7 +35,8 @@ function setProxy(on) {
   add('/v', 'ProxyEnable', '/t', 'REG_DWORD', '/d', on ? '1' : '0');
 }
 
-const app = spawn(resolve(exe), {
+// The app list to test is the one in this repository, not the published one.
+const app = spawn(resolve(exe), ['--no-update'], {
   env: {
     ...process.env,
     // An empty folder, so the installer really is downloaded.
@@ -109,7 +114,7 @@ try {
   await picture('export');
 
   setProxy(true);
-  await checkNetworkUntil('2 of 2 addresses had a problem');
+  await checkNetworkUntil('3 of 3 addresses had a problem');
   await page.locator('.step', { hasText: 'Export' }).click();
   assert.equal(await page.getByLabel('Save in').inputValue(), packages);
   await click('Make 1 package');
@@ -136,8 +141,8 @@ try {
   await title('Your package is ready');
   await page.getByText('Detection rule').waitFor();
   await picture('ready');
-  const folder = join(packages, 'Notepad++_8.9.9.1');
-  for (const file of ['Notepad++_8.9.9.1.intunewin', 'intune-settings.txt', 'report.html']) {
+  const folder = join(packages, packageName);
+  for (const file of [`${packageName}.intunewin`, 'intune-settings.txt', 'report.html']) {
     assert(existsSync(join(folder, file)), `${file} is missing`);
   }
   step('trying again makes the package');
@@ -151,7 +156,7 @@ try {
     [file, join(work, 'From file')],
   );
   assert.match(await useFile(wrong), /^refused: .*SHA-256/);
-  const downloaded = join(work, 'Silentwrap', 'Downloads', 'npp.8.9.9.1.Installer.x64.exe');
+  const downloaded = join(work, 'Silentwrap', 'Downloads', notepad.installer.file_name);
   assert(existsSync(join(await useFile(downloaded), 'install.cmd')));
   step('a file from elsewhere is used only if it is the tested one');
 

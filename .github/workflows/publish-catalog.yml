@@ -1,0 +1,50 @@
+name: Publish the catalog
+
+# Signs the catalog on main and puts it on the "catalog" branch, where every
+# Silentwrap looks for the newest app list.
+#
+# Needs the repository secret CATALOG_KEY: the Ed25519 private key that belongs to
+# catalog/public-key.txt, as base64 of its PKCS #8 form.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'catalog/catalog.json'
+      - 'catalog/public-key.txt'
+      - '.github/workflows/publish-catalog.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-catalog
+
+jobs:
+  publish:
+    name: Sign and publish
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Sign
+        env:
+          CATALOG_KEY: ${{ secrets.CATALOG_KEY }}
+        run: build/sign-catalog.sh "$RUNNER_TEMP/catalog/v1.txt"
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd "$RUNNER_TEMP/catalog"
+          git init --quiet
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add v1.txt
+          git commit --quiet --message "The app list from $GITHUB_SHA"
+          gh auth setup-git
+          # The branch only ever holds the newest list.
+          git push --force "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" HEAD:refs/heads/catalog

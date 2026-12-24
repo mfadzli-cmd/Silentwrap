@@ -7,12 +7,15 @@ use std::process::ExitCode;
 use clap::{Parser, Subcommand, ValueEnum};
 use silentwrap_core::catalog::{App, Catalog};
 use silentwrap_core::package::{self, Audience, Choices, Target};
-use silentwrap_core::{download, intunewin, network};
+use silentwrap_core::{download, intunewin, network, updates};
 
 /// Patch the apps Windows Update doesn't, with Intune, SCCM or any other tool.
 #[derive(Parser)]
 #[command(version)]
 struct Cli {
+    /// Use the app list inside this program, without looking for a newer one
+    #[arg(long, global = true)]
+    no_update: bool,
     #[command(subcommand)]
     command: Command,
 }
@@ -60,7 +63,8 @@ enum To {
 }
 
 fn main() -> ExitCode {
-    match run(Cli::parse().command) {
+    let cli = Cli::parse();
+    match run(cli.command, cli.no_update) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("{e}");
@@ -69,8 +73,12 @@ fn main() -> ExitCode {
     }
 }
 
-fn run(command: Command) -> Result<(), Box<dyn std::error::Error>> {
-    let catalog = Catalog::built_in();
+fn run(command: Command, no_update: bool) -> Result<(), Box<dyn std::error::Error>> {
+    let catalog = match command {
+        _ if no_update => Catalog::built_in(),
+        Command::List | Command::Make { .. } => newest_list(),
+        Command::Check { .. } | Command::Unpack { .. } => updates::saved(&updates::folder()),
+    };
     match command {
         Command::List => {
             for app in &catalog.apps {
@@ -138,6 +146,20 @@ fn run(command: Command) -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     Ok(())
+}
+
+/// Looks for a newer app list. Without one, the list on this PC still works.
+fn newest_list() -> Catalog {
+    let folder = updates::folder();
+    let problem = updates::update(&folder).err();
+    let catalog = updates::saved(&folder);
+    if let Some(problem) = problem {
+        eprintln!(
+            "Using the app list from {}, because the newest one couldn't be downloaded. {problem}\n",
+            catalog.day()
+        );
+    }
+    catalog
 }
 
 fn find<'a>(catalog: &'a Catalog, id: &str) -> Result<&'a App, String> {
