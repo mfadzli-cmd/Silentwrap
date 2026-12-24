@@ -12,6 +12,8 @@ use crate::catalog::App;
 use crate::http::{Client, Failure, Response, Sink};
 
 const MAX_REDIRECTS: usize = 8;
+/// How often to ask for another mirror, for an app that is downloaded from one.
+const MIRROR_TRIES: usize = 4;
 
 /// Why a file couldn't be downloaded or used.
 #[derive(Debug)]
@@ -37,8 +39,13 @@ pub enum Problem {
     Certificate,
     /// The site answered, but not with the file.
     Status(u16),
+    /// The download ended before the whole file was there.
+    Cut,
     /// Not the file in the catalog. Holds the SHA-256 it has.
     WrongFile(String),
+    /// A newer installer than the catalog's, from a vendor that only offers its
+    /// newest one. Holds the SHA-256 it has.
+    NewerVersion(String),
     Disk(io::Error),
     /// The caller's progress function stopped it.
     Cancelled,
@@ -57,7 +64,12 @@ impl DownloadError {
             | Problem::Certificate => true,
             // Many networks answer with a "this is blocked" page.
             Problem::WrongFile(_) => !self.host.is_empty(),
-            Problem::Status(_) | Problem::Disk(_) | Problem::Cancelled | Problem::Other(_) => false,
+            Problem::NewerVersion(_)
+            | Problem::Cut
+            | Problem::Status(_)
+            | Problem::Disk(_)
+            | Problem::Cancelled
+            | Problem::Other(_) => false,
         }
     }
 
@@ -100,6 +112,7 @@ impl fmt::Display for DownloadError {
             Problem::Status(status) => {
                 write!(f, "{host} didn't send the file (status {status}).")
             }
+            Problem::Cut => write!(f, "The download from {host} stopped before the end."),
             Problem::WrongFile(sha256) if !host.is_empty() => write!(
                 f,
                 "What came from {host} isn't the file we tested, so it wasn't used. Your network may have replaced it, or the vendor changed it. Its SHA-256 is {sha256}."
@@ -107,6 +120,10 @@ impl fmt::Display for DownloadError {
             Problem::WrongFile(sha256) => write!(
                 f,
                 "This isn't the file we tested, so it wasn't used. Its SHA-256 is {sha256}."
+            ),
+            Problem::NewerVersion(sha256) => write!(
+                f,
+                "This looks like a newer version than the one we tested, so it wasn't used. The vendor only offers its newest version. A newer Silentwrap may support it. Its SHA-256 is {sha256}."
             ),
             Problem::Cancelled => f.write_str("The download was cancelled."),
             Problem::Disk(e) => write!(f, "The file couldn't be read or saved: {e}"),
@@ -155,6 +172,7 @@ pub fn check_file(app: &App, file: &Path) -> Result<(), DownloadError> {
     };
     let mut input = File::open(file).map_err(disk)?;
     let mut sha = Sha256::new();
+    let mut start = Vec::new();
     let mut buffer = vec![0u8; 64 * 1024];
     loop {
         let read = input.read(&mut buffer).map_err(disk)?;
@@ -162,8 +180,9 @@ pub fn check_file(app: &App, file: &Path) -> Result<(), DownloadError> {
             break;
         }
         sha.update(&buffer[..read]);
+        keep_start(&mut start, &buffer[..read]);
     }
-    check_hash(app, sha, "")
+    check_hash(app, sha, &start, "")
 }
 
 type Get<'a> = dyn FnMut(&str, &str, &mut Sink) -> Result<Response, Failure> + 'a;
@@ -179,6 +198,35 @@ fn fetch(
         return Ok(target);
     }
 
+    let (first_host, _) = split(&app.installer.url)?;
+    let tries = if app.installer.mirrors {
+        MIRROR_TRIES
+    } else {
+        1
+    };
+    let mut result = fetch_once(app, &target, progress, get);
+    for _ in 1..tries {
+        match &result {
+            // Mirrors can be down, behind, or cut a download short.
+            Err(e)
+                if e.host != first_host
+                    && !matches!(e.problem, Problem::Cancelled | Problem::Disk(_)) =>
+            {
+                result = fetch_once(app, &target, progress, get);
+            }
+            _ => break,
+        }
+    }
+    result.map(|()| target)
+}
+
+fn fetch_once(
+    app: &App,
+    target: &Path,
+    progress: &mut Progress,
+    get: &mut Get,
+) -> Result<(), DownloadError> {
+    let folder = target.parent().unwrap_or(Path::new("."));
     let mut url = app.installer.url.clone();
     for _ in 0..=MAX_REDIRECTS {
         let (host, path) = split(&url)?;
@@ -193,11 +241,15 @@ fn fetch(
         // Deleted by itself unless it turns out to be the right file.
         let mut partial = tempfile::NamedTempFile::new_in(folder).map_err(disk)?;
         let mut sha = Sha256::new();
+        let mut start = Vec::new();
         let mut done = 0u64;
+        let mut full_size = None;
         let mut cancelled = false;
         let answer = get(host, path, &mut |bytes, size| {
             sha.update(bytes);
+            keep_start(&mut start, bytes);
             done += bytes.len() as u64;
+            full_size = size;
             if progress(done, size).is_break() {
                 cancelled = true;
                 return Err(io::ErrorKind::Interrupted.into());
@@ -211,9 +263,12 @@ fn fetch(
 
         match (answer.status, answer.location) {
             (200, _) => {
-                check_hash(app, sha, host)?;
-                partial.persist(&target).map_err(|e| disk(e.error))?;
-                return Ok(target);
+                if full_size.is_some_and(|size| done < size) {
+                    return Err(error(Problem::Cut, None));
+                }
+                check_hash(app, sha, &start, host)?;
+                partial.persist(target).map_err(|e| disk(e.error))?;
+                return Ok(());
             }
             (301 | 302 | 303 | 307 | 308, Some(to)) => {
                 url = if to.starts_with('/') && !to.starts_with("//") {
@@ -235,13 +290,28 @@ fn fetch(
     })
 }
 
-fn check_hash(app: &App, sha: Sha256, host: &str) -> Result<(), DownloadError> {
+const MSI: &[u8] = b"\xD0\xCF\x11\xE0";
+const EXE: &[u8] = b"MZ";
+
+/// Keeps the first bytes, which say what kind of file it is.
+fn keep_start(start: &mut Vec<u8>, bytes: &[u8]) {
+    let missing = MSI.len() - start.len();
+    start.extend(bytes.iter().take(missing));
+}
+
+fn check_hash(app: &App, sha: Sha256, start: &[u8], host: &str) -> Result<(), DownloadError> {
     let actual: String = sha.finalize().iter().map(|b| format!("{b:02x}")).collect();
     if actual == app.installer.sha256 {
         Ok(())
     } else {
+        // A "this is blocked" page isn't an installer.
+        let installer = start.starts_with(MSI) || start.starts_with(EXE);
         Err(DownloadError {
-            problem: Problem::WrongFile(actual),
+            problem: if app.installer.newest_only && installer {
+                Problem::NewerVersion(actual)
+            } else {
+                Problem::WrongFile(actual)
+            },
             host: host.to_owned(),
             code: None,
         })
@@ -275,12 +345,11 @@ pub(crate) fn split(url: &str) -> Result<(&str, &str), DownloadError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::catalog::Catalog;
 
     const FILE: &[u8] = b"the installer";
 
     fn app() -> App {
-        let mut app = Catalog::built_in().apps.remove(0);
+        let mut app = App::sample();
         app.installer.url = "https://vendor.example/app.exe".into();
         app.installer.sha256 = Sha256::digest(FILE)
             .iter()
@@ -404,5 +473,59 @@ mod tests {
             offline,
         )
         .unwrap();
+    }
+
+    #[test]
+    fn a_bad_mirror_is_followed_by_another_one() {
+        let mut app = app();
+        // What each mirror sends, and the size it promises.
+        let mirrors: [(&[u8], usize); 3] = [(b"the ins", 13), (b"an old file", 11), (FILE, 13)];
+        let fetch_with = |app: &App| {
+            let folder = tempfile::tempdir().unwrap();
+            let mut asked = 0;
+            let result = fetch(
+                app,
+                folder.path(),
+                &mut |_, _| ControlFlow::Continue(()),
+                &mut |host, _, sink| {
+                    if host == "vendor.example" {
+                        asked += 1;
+                        return Ok(Response {
+                            status: 302,
+                            location: Some("https://mirror.example/app.exe".into()),
+                        });
+                    }
+                    let (body, size) = mirrors[asked - 1];
+                    sink(body, Some(size as u64)).map_err(Failure::Write)?;
+                    Ok(Response {
+                        status: 200,
+                        location: None,
+                    })
+                },
+            );
+            (result.map(|file| fs::read(file).unwrap()), asked)
+        };
+        let (result, asked) = fetch_with(&app);
+        assert!(matches!(result.unwrap_err().problem, Problem::Cut));
+        assert_eq!(asked, 1);
+
+        app.installer.mirrors = true;
+        let (result, asked) = fetch_with(&app);
+        assert_eq!(result.unwrap(), FILE);
+        assert_eq!(asked, 3);
+    }
+
+    #[test]
+    fn a_newer_installer_is_not_called_a_blocked_download() {
+        let mut app = app();
+        app.installer.newest_only = true;
+        let problem = |start: &[u8]| {
+            let folder = tempfile::tempdir().unwrap();
+            let file = folder.path().join("file");
+            fs::write(&file, start).unwrap();
+            check_file(&app, &file).unwrap_err().problem
+        };
+        assert!(matches!(problem(MSI), Problem::NewerVersion(_)));
+        assert!(matches!(problem(b"<html>"), Problem::WrongFile(_)));
     }
 }

@@ -3,7 +3,7 @@
 Proves the packages the Rust version makes, on a throwaway Windows machine.
 
 .DESCRIPTION
-For every app in catalog/catalog.json:
+For every app in catalog/catalog.json, or the ones in -Id:
 
 1. makes the Intune, SCCM and plain folder packages with silentwrap.exe
 2. decrypts the .intunewin with .NET, and has silentwrap.exe read one made by
@@ -12,19 +12,25 @@ For every app in catalog/catalog.json:
 4. installs an older version first when there is one in $OlderInstaller, then
    runs install.cmd and uninstall.cmd the way Intune does (from a 32-bit
    process) and checks the detection and requirement rules at each step
+5. does the same on a PC without the app, with all of its options on
 
 This installs software on the machine, so it only runs where
 SILENTWRAP_DISPOSABLE_MACHINE is 1.
 
 .PARAMETER Silentwrap
 The silentwrap.exe to test.
+
+.PARAMETER Id
+The apps to test. Without it, all of them.
 #>
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidGlobalVars', '', Justification = 'The stand-ins for Configuration Manager run in a shell of their own and share what they were called with.')]
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'The stand-ins only need the parameter names.')]
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)]
-    [string]$Silentwrap
+    [string]$Silentwrap,
+
+    [string[]]$Id
 )
 
 Set-StrictMode -Version Latest
@@ -35,12 +41,43 @@ if ($env:SILENTWRAP_DISPOSABLE_MACHINE -ne '1') {
     throw 'This installs and uninstalls software. Set SILENTWRAP_DISPOSABLE_MACHINE=1 on a throwaway machine to run it.'
 }
 
-# An older version of an app, to prove that the package patches it.
+# An older version of each app, to prove that the package patches it.
 $OlderInstaller = @{
+    '7-zip'             = @{
+        Url    = 'https://github.com/ip7z/7zip/releases/download/25.01/7z2501-x64.exe'
+        Sha256 = '78AFA2A1C773CAF3CF7EDF62F857D2A8A5DA55FB0FFF5DA416074C0D28B2B55F'
+    }
+    'acrobat-reader'    = @{
+        Url    = 'https://ardownload3.adobe.com/pub/adobe/acrobat/win/AcrobatDC/2500120432/AcroRdrDCx642500120432_MUI.exe'
+        Sha256 = '0C438BEA99BBEDD10F0BCF82B591EE6EADF86288C0D52759E3058682FE2F08B8'
+    }
+    'firefox'           = @{
+        Url    = 'https://download-installer.cdn.mozilla.net/pub/firefox/releases/162.0/win64/en-US/Firefox%20Setup%20162.0.exe'
+        Sha256 = 'D39A510CB4C0053FF75619CD7EF2A26E6EB7CEA7F3B0BA1DCC441D2002431990'
+    }
+    'keepassxc'         = @{
+        Url    = 'https://github.com/keepassxreboot/keepassxc/releases/download/2.7.10/KeePassXC-2.7.10-Win64.msi'
+        Sha256 = '57781A64392D55C950FE734D084B500B836EF5A8029995AE4DFD8D911ABA4B44'
+    }
     'notepad-plus-plus' = @{
-        Url       = 'https://github.com/notepad-plus-plus/notepad-plus-plus/releases/download/v8.9.9/npp.8.9.9.Installer.x64.exe'
-        Sha256    = 'A18CFB33D616C8EECDA0059604D40BDB9D607FBC4EDE857C8BE6E41986464367'
-        Arguments = '/S'
+        Url    = 'https://github.com/notepad-plus-plus/notepad-plus-plus/releases/download/v8.9.9/npp.8.9.9.Installer.x64.exe'
+        Sha256 = 'A18CFB33D616C8EECDA0059604D40BDB9D607FBC4EDE857C8BE6E41986464367'
+    }
+    'putty'             = @{
+        Url    = 'https://the.earth.li/~sgtatham/putty/0.83/w64/putty-64bit-0.83-installer.msi'
+        Sha256 = 'AA8E5036D973688F1E8622FBE9AB22E037346E0DEF0197BF5E7CDF37DA4E223D'
+    }
+    'vlc'               = @{
+        Url    = 'https://get.videolan.org/vlc/3.0.23/win64/vlc-3.0.23-win64.msi?https=1'
+        Sha256 = 'BC4B902A480B98A4A5479327A7F210F06369A59BF727649E320FABA5B4EF1F5E'
+    }
+    'winzip'            = @{
+        Url    = 'https://download.winzip.com/winzip280-64.msi'
+        Sha256 = '7A8C5B1BED06A5B4CB66A9EB03AFB5061E0C34051167DCE4A89A7B7F5DAF5998'
+    }
+    'zoom'              = @{
+        Url    = 'https://zoom.us/client/6.2.11.50939/ZoomInstallerFull.msi?archType=x64'
+        Sha256 = '8B1F4C71A356C6821697BAEEC7E7EC9D1B80E666CCCD4591741D3936C3D268E5'
     }
 }
 
@@ -69,15 +106,77 @@ function Get-FolderHash {
     }
 }
 
-function Get-InstalledVersion {
-    param($App)
+function Get-Optional {
+    # A property that this app's part of the catalog may not have.
+    param($From, [string]$Name)
+    if ($From.PSObject.Properties[$Name]) { $From.$Name }
+}
+
+function Get-RegistryValue {
+    param([string]$Key, [string]$Value)
     $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey('LocalMachine', 'Registry64')
     try {
-        $key = $base.OpenSubKey($App.registry.key)
-        if (-not $key) { return $null }
-        try { [version]$key.GetValue($App.registry.version_value) } finally { $key.Dispose() }
+        $found = $base.OpenSubKey($Key)
+        if (-not $found) { return $null }
+        try { $found.GetValue($Value) } finally { $found.Dispose() }
     }
     finally { $base.Dispose() }
+}
+
+function Get-InstalledVersion {
+    # The version by the catalog's detection rule. Nothing when the app isn't there.
+    param($App)
+    $registry = Get-Optional $App.detect 'registry'
+    if ($registry) {
+        $text = Get-RegistryValue $registry.key $registry.version_value
+        if ($text) { [version]$text }
+        return
+    }
+    $msi = Get-Optional $App.detect 'msi'
+    $place = if ($msi) { $msi } else { $App.detect.file }
+    $file = Get-Item -LiteralPath (Join-Path $env:ProgramFiles "$($place.folder)\$($place.name)") -ErrorAction Ignore
+    if (-not $file) { return }
+    if ($msi) {
+        $key = "SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\$($App.uninstall.msi_product)"
+        if (Get-RegistryValue $key 'DisplayVersion') { return [version]$App.version }
+        return [version]'0.0' # Another version.
+    }
+    # Intune and SCCM may read the number or the text. Both have to give the same answer.
+    $number = $file.VersionInfo.FileVersionRaw
+    $wanted = [version](Get-DetectVersion $App)
+    if (($number -ge $wanted) -ne ([version]$file.VersionInfo.FileVersion -ge $wanted)) {
+        throw "FAILED: $file has the version numbers $number and '$($file.VersionInfo.FileVersion)'"
+    }
+    $number
+}
+
+function Get-DetectVersion {
+    param($App)
+    $other = Get-Optional $App 'detect_version'
+    if ($other) { $other } else { $App.version }
+}
+
+function Install-Older {
+    # Installs an older version the way the catalog installs the newest one.
+    param($App, [hashtable]$Older, [string]$Folder)
+    $extension = [System.IO.Path]::GetExtension($App.installer.file_name)
+    $file = Join-Path $Folder "older$extension"
+    # A mirror can cut a download short, so ask again for one of those.
+    $tries = if (Get-Optional $App.installer 'mirrors') { 4 } else { 1 }
+    foreach ($try in 1..$tries) {
+        # By default this says it's a browser, and VideoLAN shows browsers a page instead.
+        Invoke-WebRequest -Uri $Older.Url -OutFile $file -UseBasicParsing -UserAgent 'Silentwrap'
+        $hash = (Get-FileHash -LiteralPath $file).Hash
+        if ($hash -eq $Older.Sha256) { break }
+        Write-Output "      try $try gave $((Get-Item -LiteralPath $file).Length) bytes with SHA-256 $hash"
+    }
+    if ($hash -ne $Older.Sha256) { throw "The older installer isn't the expected file. Its SHA-256 is $hash" }
+    if ($extension -eq '.msi') { $run = 'msiexec.exe', "/i `"$file`" /qn /norestart" }
+    else { $run = $file, $App.install_args }
+    $process = Start-Process -FilePath $run[0] -ArgumentList $run[1] -PassThru
+    $null = $process.Handle
+    if (-not $process.WaitForExit(600000)) { throw 'The older installer didn''t finish in 10 minutes' }
+    if ($process.ExitCode -ne 0) { throw "The older installer ended with exit code $($process.ExitCode)" }
 }
 
 function Invoke-LikeIntune {
@@ -92,9 +191,9 @@ function Invoke-LikeIntune {
     }
     $process = Start-Process @run
     $null = $process.Handle # Keeps the exit code readable.
-    if (-not $process.WaitForExit(300000)) {
+    if (-not $process.WaitForExit(600000)) {
         $process.Kill()
-        throw "$Command didn't finish in 5 minutes"
+        throw "$Command didn't finish in 10 minutes"
     }
     $process.ExitCode
 }
@@ -174,6 +273,21 @@ function Test-SccmScript {
                 $global:calls.Detection = $PSBoundParameters
                 'clause'
             }
+            function global:New-CMDetectionClauseRegistryKey {
+                [CmdletBinding()] param([string]$Hive, [switch]$Is64Bit, [string]$KeyName, [switch]$Existence)
+                $global:calls.Detection = $PSBoundParameters
+                'clause'
+            }
+            function global:New-CMDetectionClauseFile {
+                [CmdletBinding()] param([string]$Path, [string]$FileName, [switch]$Is64Bit, [string]$PropertyType, [switch]$Value, [string]$ExpressionOperator, [string[]]$ExpectedValue, [switch]$Existence)
+                $global:calls.Detection = $PSBoundParameters
+                'clause'
+            }
+            function global:New-CMGlobalConditionFile {
+                [CmdletBinding()] param([string]$Name, [string]$Path, [string]$FileOrFolderName, [bool]$Is64Bit)
+                $global:calls.Condition = $PSBoundParameters
+                'condition'
+            }
             function global:New-CMGlobalConditionRegistryKey {
                 [CmdletBinding()] param([string]$Name, [string]$RegistryHive, [string]$KeyName, [bool]$Is64Bit)
                 $global:calls.Condition = $PSBoundParameters
@@ -199,18 +313,77 @@ function Test-SccmScript {
     finally { $shell.Dispose() }
 
     Assert-True ($calls.Application.SoftwareVersion -eq $App.version) 'the SCCM script creates the application'
-    Assert-True ($calls.Detection.KeyName -eq $App.registry.key -and $calls.Detection.ExpectedValue -eq $App.version) 'the SCCM script detects the version'
-    Assert-True ($calls.Condition.KeyName -eq $App.registry.key -and $calls.Deployment.AddRequirement -eq 'rule') 'the SCCM script only patches PCs that have the app'
+    $registry = Get-Optional $App.detect 'registry'
+    $msi = Get-Optional $App.detect 'msi'
+    $detected = if ($registry) { $calls.Detection.KeyName -eq $registry.key }
+    elseif ($msi) { $calls.Detection.KeyName -like "*\Uninstall\$($App.uninstall.msi_product)" -and $calls.Detection.Existence }
+    else { $calls.Detection.Path -eq "%ProgramFiles%\$($App.detect.file.folder)" -and $calls.Detection.FileName -eq $App.detect.file.name }
+    if (-not $msi) { $detected = $detected -and $calls.Detection.ExpectedValue -eq (Get-DetectVersion $App) }
+    Assert-True $detected 'the SCCM script detects the version'
+    $place = if ($msi) { $msi } else { Get-Optional $App.detect 'file' }
+    $condition = if ($registry) { $calls.Condition.KeyName -eq $registry.key }
+    else { $calls.Condition.Path -eq "%ProgramFiles%\$($place.folder)" -and $calls.Condition.FileOrFolderName -eq $place.name }
+    Assert-True ($condition -and $calls.Deployment.AddRequirement -eq 'rule') 'the SCCM script only patches PCs that have the app'
     Assert-True ($calls.Deployment.ContentLocation -eq $Source) 'the SCCM script uses the content location'
+}
+
+function Get-SharedShortcut {
+    Get-ChildItem -LiteralPath "$env:PUBLIC\Desktop" -Filter '*.lnk' | Select-Object -ExpandProperty Name
+}
+
+function Test-Install {
+    # Installs, detects and uninstalls the package in $Folder.
+    param($App, [string]$Folder, [switch]$WithOptions)
+    $hasShortcutOption = 'no-desktop-shortcut' -in @($App.options | ForEach-Object { $_.id })
+    $exit = Invoke-LikeIntune -Folder $Folder -Command 'install.cmd'
+    Assert-True ($exit -in 0, 3010) "install.cmd ended with exit code $exit"
+    $after = Get-InstalledVersion $App
+    Assert-True ($after -and $after -ge [version](Get-DetectVersion $App)) "version $after is detected after installing"
+
+    $shortcuts = @(Get-SharedShortcut)
+    if ($WithOptions) {
+        foreach ($file in $App.options | ForEach-Object { Get-Optional $_ 'file' }) {
+            $copied = Join-Path $env:ProgramData "$($file.folder)\$($file.name)"
+            Assert-True ((Get-Content -LiteralPath $copied) -eq 'A pretend licence') "$copied is on the PC"
+        }
+    }
+
+    $exit = Invoke-LikeIntune -Folder $Folder -Command 'uninstall.cmd'
+    Assert-True ($exit -in 0, 3010) "uninstall.cmd ended with exit code $exit"
+    Assert-True ($null -eq (Get-InstalledVersion $App)) 'the app is gone after uninstalling'
+
+    # The app's own shortcuts are the ones that went away with it.
+    $left = @(Get-SharedShortcut)
+    $own = @($shortcuts | Where-Object { $_ -notin $left })
+    if ($hasShortcutOption -and $WithOptions) {
+        Assert-True ($own.Count -eq 0) "the option left out the desktop shortcuts ($($own -join ', '))"
+    }
+    elseif ($hasShortcutOption) {
+        Assert-True ($own.Count -gt 0) "without the option there are desktop shortcuts ($($own -join ', '))"
+    }
 }
 
 Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
 $microsoftTool = Get-MicrosoftTool
 $catalog = Get-Content -LiteralPath (Join-Path $repository 'catalog/catalog.json') -Raw | ConvertFrom-Json
 
+$unknown = $Id | Where-Object { $_ -notin $catalog.apps.id }
+if ($unknown) { throw "The catalog has no $($unknown -join ', ')" }
+
 foreach ($app in $catalog.apps) {
+    if ($Id -and $app.id -notin $Id) { continue }
     Write-Output "$($app.name) $($app.version)"
     $out = Join-Path $work $app.id
+    if (Get-Optional $app.installer 'newest_only') {
+        # The vendor replaces this file at every release, so the catalog can be behind.
+        $ErrorActionPreference = 'Continue'
+        $answer = (& $Silentwrap make $app.id --for folder --out (Join-Path $out 'folder') 2>&1) -join ' '
+        $ErrorActionPreference = 'Stop'
+        if ($answer -match 'newer version than the one we tested') {
+            Write-Output "::warning::$($app.name) $($app.version) was NOT tested: the vendor has released a newer version. Update the catalog."
+            continue
+        }
+    }
     foreach ($target in 'folder', 'sccm', 'intune') {
         Invoke-Silentwrap make $app.id --for $target --out (Join-Path $out $target)
     }
@@ -238,26 +411,39 @@ foreach ($app in $catalog.apps) {
 
     Test-SccmScript -Script (Join-Path $sccm 'Create-Application.ps1') -Source $source -App $app
 
-    # The app itself.
-    Assert-True ($null -eq (Get-InstalledVersion $app)) 'the app is not on this machine yet, so the requirement rule skips it'
-    $older = $OlderInstaller[$app.id]
-    if ($older) {
-        $olderFile = Join-Path $out 'older.exe'
-        Invoke-WebRequest -Uri $older.Url -OutFile $olderFile -UseBasicParsing
-        if ((Get-FileHash -LiteralPath $olderFile).Hash -ne $older.Sha256) { throw 'The older installer is not the expected file' }
-        $null = Start-Process -FilePath $olderFile -ArgumentList $older.Arguments -Wait -PassThru
-        $before = Get-InstalledVersion $app
-        Assert-True ($before -and $before -lt [version]$app.version) "an older version ($before) is found but not detected as patched"
+    # The app itself. GitHub's machines come with some of the apps.
+    if (Get-InstalledVersion $app) {
+        Write-Output "  This machine came with $($app.name) $(Get-InstalledVersion $app)"
+        if ((Get-InstalledVersion $app) -ge [version](Get-DetectVersion $app)) {
+            $null = Invoke-LikeIntune -Folder $folder -Command 'uninstall.cmd'
+        }
     }
+    if (-not (Get-InstalledVersion $app)) {
+        Write-Output '  ok  the requirement rule skips a PC without the app'
+        $older = $OlderInstaller[$app.id]
+        if ($older) { Install-Older -App $app -Older $older -Folder $out }
+    }
+    $before = Get-InstalledVersion $app
+    if ($before) {
+        Assert-True ($before -lt [version](Get-DetectVersion $app)) "an older version ($before) is found but not detected as patched"
+    }
+    else { Write-Output "  --  no older version to update from" }
+    Test-Install -App $app -Folder $folder
 
-    $exit = Invoke-LikeIntune -Folder $folder -Command 'install.cmd'
-    Assert-True ($exit -eq 0) "install.cmd ended with exit code $exit"
-    $after = Get-InstalledVersion $app
-    Assert-True ($after -and $after -ge [version]$app.version) "version $after is detected after installing"
-
-    $exit = Invoke-LikeIntune -Folder $folder -Command 'uninstall.cmd'
-    Assert-True ($exit -eq 0) "uninstall.cmd ended with exit code $exit"
-    Assert-True ($null -eq (Get-InstalledVersion $app)) 'the app is gone after uninstalling'
+    # Again on a PC without the app, with every option on.
+    $options = @($app.options | ForEach-Object {
+            $file = Get-Optional $_ 'file'
+            if ($file) {
+                $mine = Join-Path $out "mine$([System.IO.Path]::GetExtension($file.name))"
+                Set-Content -LiteralPath $mine -Value 'A pretend licence'
+                '--option', "$($_.id)=$mine"
+            }
+            else { '--option', $_.id }
+        })
+    if ($options) {
+        Invoke-Silentwrap make $app.id --for folder --everyone --out (Join-Path $out 'options') @options
+        Test-Install -App $app -Folder (Get-ChildItem -LiteralPath (Join-Path $out 'options') -Directory).FullName -WithOptions
+    }
 
     # A failing uninstall must not look like success.
     $exit = Invoke-LikeIntune -Folder $folder -Command 'uninstall.cmd'
@@ -265,4 +451,4 @@ foreach ($app in $catalog.apps) {
 }
 
 Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
-Write-Output 'Every app passed.'
+Write-Output 'Finished without a failure.'

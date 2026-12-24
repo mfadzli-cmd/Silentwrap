@@ -1,6 +1,6 @@
 # The Rust version
 
-This is the next Silentwrap, in development. It has one app so far: Notepad++.
+This is the next Silentwrap, in development. It supports ten apps: 7-Zip, Acrobat Reader, Chrome, KeePassXC, Firefox, Notepad++, PuTTY, VLC, WinZip and Zoom, all 64-bit.
 
 ## Try it
 
@@ -24,7 +24,7 @@ cargo run -- check
 |---|---|
 | `--out FOLDER` | Where to save the package. The default is `Packages`. |
 | `--file INSTALLER` | Uses an installer you already have. It must be exactly the file in the catalog. |
-| `--option ID` | Turns on one of the app's options, as shown by `list`. |
+| `--option ID` | Turns on one of the app's options, as shown by `list`. Some need a file of yours: `--option licence=C:\Files\WinZip.wzmul`. |
 | `--everyone` | Also installs the app on PCs that don't have it. |
 
 ## If a download is blocked
@@ -34,6 +34,14 @@ cargo run -- check
 You don't have to wait for them. Download the installer on any PC and pass it with `--file`.
 
 Silentwrap uses the proxy set in Windows and offers it your Windows account. It never asks for a password, so a proxy that only takes a typed one counts as blocked.
+
+## Good to know about some apps
+
+- **Acrobat Reader:** the package updates the 64-bit Reader that has every language (the "MUI" one). It leaves paid Acrobat, the 32-bit Reader and the single-language Reader alone, even though they can use the same program file.
+- **Chrome:** Google only offers its newest version. After a release, Silentwrap refuses the new file until the catalog has it too.
+- **PuTTY and WinZip:** a PC that already has a newer version than the package counts as not patched. The installer refuses to go back, so that PC shows a failed install and keeps its newer version.
+- **VLC:** the download goes to one of many mirrors, so a network that only allows named addresses may block it. Use `--file` there.
+- **WinZip:** it needs your own licence. The licence file goes into the package, so anyone who can open the package can read it.
 
 ## What a package holds
 
@@ -56,6 +64,16 @@ The vendor's installer, `install.cmd` and `uninstall.cmd`. Open the two batch fi
 | `build/Test-RustEndToEnd.ps1` | Installs and uninstalls every catalog app on GitHub's Windows machines |
 | `build/Test-Window.mjs` | Clicks through the real window there, with a blocked network and without |
 
-The version of an installed app is read from the registry, not from the program file. Notepad++ shows why: the 8.9.9.1 program calls itself "8.991" and 8.9.9 calls itself "8.99", so by file version the older one looks newer.
+## How it knows an app is patched
+
+Each app in the catalog has one of three rules under `detect`, because an older version has to be found in the same place as the newest one:
+
+| Rule | Looks at | For |
+|---|---|---|
+| `registry` | A version in the registry | Apps that always use the same key |
+| `file` | The program's file version | Most `.msi` apps, whose key changes with every version |
+| `msi` | The program, then this version's product code | `.msi` apps whose file version isn't a plain number, such as "Release 0.85" |
+
+A file version can be misleading. The Notepad++ 8.9.9.1 program calls itself "8.991" and 8.9.9 calls itself "8.99", so the older one looks newer. That's why every app is tested by updating it from an older version.
 
 Microsoft doesn't publish the `.intunewin` format. The end-to-end test reads a package made by Microsoft's own tool, and decrypts ours with .NET, to check that they match.

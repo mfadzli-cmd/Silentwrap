@@ -175,7 +175,7 @@ function pick() {
 
 // ---- 2. Set options
 
-const usual = () => ({ options: [], everyone: false });
+const usual = () => ({ options: [], files: {}, everyone: false });
 const job = (id) => ({ id, ...(choices[id] ?? usual()) });
 
 function options() {
@@ -214,17 +214,7 @@ function options() {
         who(true, 'Every PC you assign', `Installs ${app.name} where it’s missing too.`)),
       app.options.length > 0 && h('fieldset', {},
         h('legend', {}, 'Options'),
-        app.options.map((option) =>
-          h('label', { class: 'choice' },
-            h('input', {
-              type: 'checkbox',
-              checked: mine.options.includes(option.id),
-              onchange: (event) => {
-                mine.options = mine.options.filter((id) => id !== option.id);
-                if (event.target.checked) mine.options.push(option.id);
-                changed();
-              },
-            }), option.label))),
+        app.options.map((option) => optionRow(app, option, mine, changed))),
       h('div', { class: 'stack' }, h('h3', {}, 'What will run on each PC'), code));
     changed();
   }
@@ -235,6 +225,39 @@ function options() {
     heading('Set options', 'The usual choices are already made. Change only what you need.'),
     h('div', { class: 'with-list' }, h('div', { class: 'list' }, items), panel),
   ];
+}
+
+function optionRow(app, option, mine, changed) {
+  const chosen = h('span', { class: 'mono' });
+  const file = option.file && h('div', { class: 'row option-file' }, chosen, link('Choose another file', chooseFile));
+  const box = h('input', { type: 'checkbox', checked: mine.options.includes(option.id), onchange: toggle });
+
+  function showFile() {
+    if (!file) return;
+    file.hidden = !box.checked;
+    chosen.textContent = mine.files[option.id]?.split(/[\\/]/).pop() ?? '';
+  }
+
+  async function chooseFile() {
+    const path = await invoke('choose_option_file', { id: app.id, option: option.id });
+    if (path) mine.files[option.id] = path;
+    showFile();
+  }
+
+  async function toggle() {
+    // An option that needs a file can't be on without one.
+    if (box.checked && file && !mine.files[option.id]) {
+      await chooseFile();
+      box.checked = Boolean(mine.files[option.id]);
+    }
+    mine.options = mine.options.filter((id) => id !== option.id);
+    if (box.checked) mine.options.push(option.id);
+    showFile();
+    changed();
+  }
+
+  showFile();
+  return h('div', {}, h('label', { class: 'choice' }, box, option.label), file);
 }
 
 // ---- 3. Export

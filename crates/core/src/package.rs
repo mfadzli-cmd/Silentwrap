@@ -1,11 +1,12 @@
 //! Makes the files for one app and one target.
 
+use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use crate::catalog::{App, AppOption};
+use crate::catalog::{App, AppOption, Check};
 use crate::{commands, download, intunewin, report, sccm};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,6 +30,8 @@ pub enum Audience {
 pub struct Choices {
     /// Ids from the app's options in the catalog.
     pub options: Vec<String>,
+    /// The admin's own file for each option that needs one, by the option's id.
+    pub files: BTreeMap<String, PathBuf>,
     pub audience: Audience,
 }
 
@@ -45,6 +48,7 @@ pub fn make(
     out: &Path,
 ) -> io::Result<PathBuf> {
     let options = chosen(app, choices)?;
+    let files = own_files(&options, choices)?;
     download::check_file(app, installer).map_err(io::Error::other)?;
 
     let name = app.package_name();
@@ -52,11 +56,11 @@ pub fn make(
     fs::create_dir_all(&folder)?;
 
     match target {
-        Target::Folder => write_source(app, &options, installer, &folder)?,
+        Target::Folder => write_source(app, &options, &files, installer, &folder)?,
         Target::Sccm => {
             let source = folder.join("Source");
             fs::create_dir_all(&source)?;
-            write_source(app, &options, installer, &source)?;
+            write_source(app, &options, &files, installer, &source)?;
             fs::write(
                 folder.join("Create-Application.ps1"),
                 sccm::script(app, choices.audience),
@@ -64,7 +68,7 @@ pub fn make(
         }
         Target::Intune => {
             let source = tempfile::tempdir()?;
-            write_source(app, &options, installer, source.path())?;
+            write_source(app, &options, &files, installer, source.path())?;
             let file = format!("{name}.intunewin");
             intunewin::write(source.path(), INSTALL, &folder.join(&file))?;
             fs::write(
@@ -107,16 +111,51 @@ fn chosen<'a>(app: &'a App, choices: &Choices) -> io::Result<Vec<&'a AppOption>>
         .collect())
 }
 
+/// The admin's files, each with the name it gets in the package.
+fn own_files<'a>(
+    options: &[&'a AppOption],
+    choices: &'a Choices,
+) -> io::Result<Vec<(&'a str, &'a Path)>> {
+    let mut files = Vec::new();
+    for option in options {
+        let Some(wanted) = &option.file else { continue };
+        let invalid = |text| Err(io::Error::new(io::ErrorKind::InvalidInput, text));
+        let Some(file) = choices.files.get(&option.id) else {
+            return invalid(format!("'{}' needs a {}", option.label, wanted.label));
+        };
+        let extension = |path: &Path| path.extension().map(|e| e.to_ascii_lowercase());
+        if extension(file) != extension(Path::new(&wanted.name)) {
+            return invalid(format!(
+                "{} isn't a {}, such as {}",
+                file.display(),
+                wanted.label,
+                wanted.name
+            ));
+        }
+        if !file.is_file() {
+            return invalid(format!("{} isn't there", file.display()));
+        }
+        files.push((wanted.name.as_str(), file.as_path()));
+    }
+    Ok(files)
+}
+
 fn write_source(
     app: &App,
     options: &[&AppOption],
+    files: &[(&str, &Path)],
     installer: &Path,
     folder: &Path,
 ) -> io::Result<()> {
-    let target = folder.join(&app.installer.file_name);
-    // Copying a file onto itself would empty it.
-    if fs::canonicalize(installer)? != fs::canonicalize(&target).unwrap_or_default() {
-        fs::copy(installer, &target)?;
+    for (name, file) in [(app.installer.file_name.as_str(), installer)]
+        .iter()
+        .chain(files)
+    {
+        let target = folder.join(name);
+        // Copying a file onto itself would empty it.
+        if fs::canonicalize(file)? != fs::canonicalize(&target).unwrap_or_default() {
+            fs::copy(file, &target)?;
+        }
     }
     fs::write(folder.join(INSTALL), commands::install_cmd(app, options))?;
     fs::write(folder.join(UNINSTALL), commands::uninstall_cmd(app))
@@ -130,11 +169,6 @@ pub struct Section {
 
 /// Everything to fill in when adding this app's package to Intune.
 pub fn intune_values(app: &App, audience: Audience) -> Vec<Section> {
-    let key = format!("HKEY_LOCAL_MACHINE\\{}", app.registry.key);
-    let not_32_bit = (
-        "Associated with a 32-bit app on 64-bit clients",
-        "No".into(),
-    );
     let mut sections = vec![
         Section {
             title: "App".into(),
@@ -154,30 +188,64 @@ pub fn intune_values(app: &App, audience: Audience) -> Vec<Section> {
         },
         Section {
             title: "Detection rule".into(),
-            rows: vec![
-                ("Rule type", "Registry".into()),
-                ("Key path", key.clone()),
-                ("Value name", app.registry.version_value.clone()),
-                ("Detection method", "Version comparison".into()),
-                ("Operator", "Greater than or equal to".into()),
-                ("Value", app.version.clone()),
-                not_32_bit.clone(),
-            ],
+            rows: rule(app, &app.is_patched(), false),
         },
     ];
     if audience == Audience::AlreadyInstalled {
         sections.push(Section {
             title: format!("Requirement rule (only PCs that already have {})", app.name),
-            rows: vec![
-                ("Requirement type", "Registry".into()),
-                ("Key path", key),
-                ("Value name", "(leave empty)".into()),
-                ("Registry key requirement", "Key exists".into()),
-                not_32_bit,
-            ],
+            rows: rule(app, &app.is_present(), true),
         });
     }
     sections
+}
+
+/// The rows that say where to look, then the rows that say what for.
+fn rule(app: &App, check: &Check, is_requirement: bool) -> Vec<(&'static str, String)> {
+    let kind = if is_requirement {
+        "Requirement type"
+    } else {
+        "Rule type"
+    };
+    let mut rows = match check {
+        Check::KeyExists(key) => vec![
+            (kind, "Registry".into()),
+            ("Key path", format!("HKEY_LOCAL_MACHINE\\{key}")),
+            ("Value name", "(leave empty)".into()),
+        ],
+        Check::KeyVersion(key, value) => vec![
+            (kind, "Registry".into()),
+            ("Key path", format!("HKEY_LOCAL_MACHINE\\{key}")),
+            ("Value name", (*value).to_owned()),
+        ],
+        Check::FileExists(folder, name) | Check::FileVersion(folder, name) => vec![
+            (kind, "File".into()),
+            // The 64-bit one, because the last row says No.
+            ("Path", format!("%ProgramFiles%\\{folder}")),
+            ("File or folder", (*name).to_owned()),
+        ],
+    };
+    let method = match check {
+        Check::KeyExists(_) => "Key exists",
+        Check::KeyVersion(..) => "Version comparison",
+        Check::FileExists(..) => "File or folder exists",
+        Check::FileVersion(..) => "String (version)",
+    };
+    let method_label = match (is_requirement, check) {
+        (false, _) => "Detection method",
+        (true, Check::KeyExists(_) | Check::KeyVersion(..)) => "Registry key requirement",
+        (true, _) => "Property",
+    };
+    rows.push((method_label, method.into()));
+    if let Check::KeyVersion(..) | Check::FileVersion(..) = check {
+        rows.push(("Operator", "Greater than or equal to".into()));
+        rows.push(("Value", app.detect_version().to_owned()));
+    }
+    rows.push((
+        "Associated with a 32-bit app on 64-bit clients",
+        "No".into(),
+    ));
+    rows
 }
 
 fn intune_settings(app: &App, audience: Audience) -> String {
@@ -210,7 +278,7 @@ mod tests {
     use sha2::{Digest, Sha256};
 
     fn setup() -> (App, tempfile::TempDir, PathBuf) {
-        let mut app = Catalog::built_in().apps.remove(0);
+        let mut app = App::sample();
         app.installer.sha256 = Sha256::digest(b"exe")
             .iter()
             .map(|b| format!("{b:02x}"))
@@ -285,6 +353,7 @@ mod tests {
         let choices = Choices {
             options: vec!["no-updater".into()],
             audience: Audience::Everyone,
+            ..Choices::default()
         };
         let out = dir.path();
         let folder = make(&app, &choices, &installer, Target::Folder, out).unwrap();
@@ -305,6 +374,48 @@ mod tests {
             ..Choices::default()
         };
         assert!(make(&app, &unknown, &installer, Target::Folder, out).is_err());
+    }
+
+    #[test]
+    fn a_licence_file_goes_into_the_package() {
+        let (mut app, dir, installer) = setup();
+        app.options = Catalog::built_in().find("winzip").unwrap().options.clone();
+        let make = |file: Option<&str>| {
+            let mut choices = Choices {
+                options: vec!["licence".into()],
+                ..Choices::default()
+            };
+            if let Some(name) = file {
+                let path = dir.path().join(name);
+                fs::write(&path, b"licence").unwrap();
+                choices.files.insert("licence".into(), path);
+            }
+            make(&app, &choices, &installer, Target::Folder, dir.path())
+        };
+        assert!(
+            make(None)
+                .unwrap_err()
+                .to_string()
+                .contains("needs a WinZip licence")
+        );
+        assert!(make(Some("licence.txt")).is_err());
+        let folder = make(Some("ours.WZMUL")).unwrap();
+        assert_eq!(fs::read(folder.join("WinZip.wzmul")).unwrap(), b"licence");
+    }
+
+    #[test]
+    fn intune_gets_the_rules_for_each_kind_of_detection() {
+        let catalog = Catalog::built_in();
+        let settings = |id| {
+            let text = intune_settings(catalog.find(id).unwrap(), Audience::AlreadyInstalled);
+            text.split_whitespace().collect::<Vec<_>>().join(" ")
+        };
+        let zip = settings("7-zip");
+        assert!(zip.contains("Path: %ProgramFiles%\\7-Zip File or folder: 7zFM.exe Detection method: String (version) Operator: Greater than or equal to Value: 26.6"));
+        assert!(zip.contains("Property: File or folder exists"));
+        let putty = settings("putty");
+        assert!(putty.contains("Uninstall\\{3B0346D3-155D-43E5-9561-B9BE51CF2EB6} Value name: (leave empty) Detection method: Key exists"));
+        assert!(putty.contains("Path: %ProgramFiles%\\PuTTY File or folder: putty.exe Property"));
     }
 
     #[test]

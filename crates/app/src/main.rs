@@ -3,6 +3,7 @@
 // Without this, Windows opens a console next to the window.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use std::collections::BTreeMap;
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -60,6 +61,8 @@ struct AppInfo {
 struct OptionInfo {
     id: String,
     label: String,
+    /// What to ask for, when the option needs a file.
+    file: Option<String>,
 }
 
 /// One app and what the admin chose for it.
@@ -67,6 +70,7 @@ struct OptionInfo {
 struct Job {
     id: String,
     options: Vec<String>,
+    files: BTreeMap<String, PathBuf>,
     everyone: bool,
 }
 
@@ -82,6 +86,7 @@ impl Job {
     fn choices(&self) -> Choices {
         Choices {
             options: self.options.clone(),
+            files: self.files.clone(),
             audience: self.audience(),
         }
     }
@@ -189,6 +194,7 @@ fn apps(state: State<Silentwrap>) -> Vec<AppInfo> {
             .map(|option| OptionInfo {
                 id: option.id.clone(),
                 label: option.label.clone(),
+                file: option.file.as_ref().map(|file| file.label.clone()),
             })
             .collect(),
     };
@@ -374,6 +380,27 @@ fn choose_folder(app: AppHandle, window: WebviewWindow, start: PathBuf) -> Optio
         .ok()
 }
 
+/// Asks for the file that one of the app's options needs.
+#[tauri::command(async)]
+fn choose_option_file(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<Silentwrap>,
+    id: String,
+    option: String,
+) -> Option<PathBuf> {
+    let options = &state.app(&id).ok()?.options;
+    let wanted = options.iter().find(|o| o.id == option)?.file.as_ref()?;
+    let extension = Path::new(&wanted.name).extension()?.to_str()?;
+    app.dialog()
+        .file()
+        .set_parent(&window)
+        .add_filter(&wanted.label, &[extension])
+        .blocking_pick_file()?
+        .into_path()
+        .ok()
+}
+
 #[tauri::command(async)]
 fn choose_installer(app: AppHandle, window: WebviewWindow) -> Option<PathBuf> {
     app.dialog()
@@ -432,6 +459,7 @@ fn main() {
             default_folder,
             choose_folder,
             choose_installer,
+            choose_option_file,
             open_folder,
             request_an_app,
             set_title_bar,
