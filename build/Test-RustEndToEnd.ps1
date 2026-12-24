@@ -349,10 +349,10 @@ function Test-Install {
     $left = @(Get-SharedShortcut)
     $own = @($shortcuts | Where-Object { $_ -notin $left })
     if ($hasShortcutOption -and $WithOptions) {
-        Assert-True (-not $own) "the option left out the desktop shortcuts ($($own -join ', '))"
+        Assert-True ($own.Count -eq 0) "the option left out the desktop shortcuts ($($own -join ', '))"
     }
     elseif ($hasShortcutOption) {
-        Assert-True ($own) "without the option there are desktop shortcuts ($($own -join ', '))"
+        Assert-True ($own.Count -gt 0) "without the option there are desktop shortcuts ($($own -join ', '))"
     }
 }
 
