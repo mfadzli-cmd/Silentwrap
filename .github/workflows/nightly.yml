@@ -1,12 +1,15 @@
 name: Nightly
 
-# Looks for new versions of the catalog's apps, tests every app, and puts the
-# new versions that passed into the catalog on main.
+# Looks for new versions of the catalog's apps, tests every app, and opens a pull
+# request with the new versions that passed. A person decides whether to merge it.
+#
+# Opening it needs "Allow GitHub Actions to create and approve pull requests",
+# in the repository's settings under Actions > General.
 on:
   schedule:
     - cron: '17 18 * * *'
   workflow_dispatch:
-  # Tries the search and leaves main alone.
+  # Tries the search and doesn't open anything.
   pull_request:
     paths:
       - 'build/Update-Catalog.ps1'
@@ -84,7 +87,7 @@ jobs:
       apps: ${{ needs.search.outputs.apps }}
 
   publish:
-    name: Update the catalog
+    name: Ask to update the catalog
     needs: [search, apps]
     # An app that failed doesn't hold back the ones that passed.
     if: >-
@@ -93,6 +96,11 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BRANCH: catalog-update
+      RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -113,5 +121,21 @@ jobs:
           $summary = ($new | ForEach-Object { "$_ $($updates[$_].version)" }) -join ', '
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git commit -m "Update the catalog: $summary" -- catalog/catalog.json
-          git push origin HEAD:main
+          $title = "Update the catalog: $summary"
+          git commit -m $title -- catalog/catalog.json
+          # Every run starts from main and finds all new versions again, so it replaces the last one.
+          git push --force origin "HEAD:refs/heads/$env:BRANCH"
+
+          $rows = $new | ForEach-Object { "| $_ | $($updates[$_].version) | $($updates[$_].url) |" }
+          $failed = @($updates.Keys | Where-Object { $_ -notin $passed })
+          @(
+              "These new versions were installed, updated from an older version and uninstalled in [this run]($env:RUN). Merge this to put them in the catalog."
+              ''
+              '| App | New version | Installer |'
+              '|---|---|---|'
+              $rows
+              if ($failed) { '', "Left out, because the test failed: $($failed -join ', ')." }
+          ) | Set-Content body.md
+          $open = gh pr list --head $env:BRANCH --base main --state open --json number --jq '.[].number'
+          if ($open) { gh pr edit $open --title $title --body-file body.md }
+          else { gh pr create --head $env:BRANCH --base main --title $title --body-file body.md --assignee $env:GITHUB_REPOSITORY_OWNER }

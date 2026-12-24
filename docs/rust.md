@@ -82,6 +82,6 @@ A file version can be misleading. The Notepad++ 8.9.9.1 program calls itself "8.
 
 ## How the catalog stays up to date
 
-Every night, `.github/workflows/nightly.yml` looks for new versions in Microsoft's public winget catalog. It downloads each new installer from the vendor and checks that its SHA-256 is the one winget lists. Then it tests all the apps, each on a Windows machine of its own. A new version goes into the catalog on `main` only if its app passes.
+Every night, `.github/workflows/nightly.yml` looks for new versions in Microsoft's public winget catalog. It downloads each new installer from the vendor and checks that its SHA-256 is the one winget lists. Then it tests all the apps, each on a Windows machine of its own. The new versions that pass go into one pull request, and merging it puts them in the catalog. Nothing changes without that.
 
 A failed run means that an app didn't pass, new version or not. A new version that only winget or only the vendor has so far gives a warning, and is tried again the next night.
