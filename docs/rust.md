@@ -58,11 +58,15 @@ The vendor's installer, `install.cmd` and `uninstall.cmd`. Open the two batch fi
 | Part | What it holds |
 |---|---|
 | `catalog/catalog.json` | The supported apps |
+| `catalog/sources.json` | Where to look for new versions of them |
 | `crates/core` | Everything Silentwrap does |
 | `crates/cli` | The command line |
 | `crates/app` | The window: a small [Tauri](https://tauri.app) program that shows the pages in `crates/app/ui` |
 | `build/Test-RustEndToEnd.ps1` | Installs and uninstalls every catalog app on GitHub's Windows machines |
+| `build/Update-Catalog.ps1` | Looks for new versions |
 | `build/Test-Window.mjs` | Clicks through the real window there, with a blocked network and without |
+
+Microsoft doesn't publish the `.intunewin` format. The end-to-end test reads a package made by Microsoft's own tool, and decrypts ours with .NET, to check that they match.
 
 ## How it knows an app is patched
 
@@ -76,4 +80,8 @@ Each app in the catalog has one of three rules under `detect`, because an older 
 
 A file version can be misleading. The Notepad++ 8.9.9.1 program calls itself "8.991" and 8.9.9 calls itself "8.99", so the older one looks newer. That's why every app is tested by updating it from an older version.
 
-Microsoft doesn't publish the `.intunewin` format. The end-to-end test reads a package made by Microsoft's own tool, and decrypts ours with .NET, to check that they match.
+## How the catalog stays up to date
+
+Every night, `.github/workflows/nightly.yml` looks for new versions in Microsoft's public winget catalog. It downloads each new installer from the vendor and checks that its SHA-256 is the one winget lists. Then it tests all the apps, each on a Windows machine of its own. The new versions that pass go into one pull request, and merging it puts them in the catalog. Nothing changes without that.
+
+A failed run means that an app didn't pass, new version or not. A new version that only winget or only the vendor has so far gives a warning, and is tried again the next night.
