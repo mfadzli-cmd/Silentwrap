@@ -1,0 +1,6 @@
+{
+  "identifier": "main",
+  "description": "The window may only call Silentwrap's own commands, and hear about files dropped on it.",
+  "windows": ["main"],
+  "permissions": ["core:event:allow-listen"]
+}

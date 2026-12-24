@@ -19,3 +19,6 @@ TestResults/
 
 # Rust
 /target/
+/crates/app/gen/
+/screenshots/
+/node_modules/

@@ -1,0 +1,33 @@
+name: Request an app
+description: Ask for an app to be added to Silentwrap's list
+title: "App request: "
+labels: [app request]
+body:
+  - type: input
+    id: app
+    attributes:
+      label: Which app?
+      placeholder: WinZip
+    validations:
+      required: true
+  - type: input
+    id: download
+    attributes:
+      label: Where does the vendor offer the download?
+      description: The vendor's own page, not a download site.
+      placeholder: https://
+    validations:
+      required: true
+  - type: dropdown
+    id: target
+    attributes:
+      label: Where do you deploy it?
+      options:
+        - Intune
+        - SCCM
+        - Something else
+  - type: textarea
+    id: options
+    attributes:
+      label: What do you need to set?
+      description: For example a licence key, a language, or no desktop shortcut. Don't paste a real licence key here, because everyone can read this page.
