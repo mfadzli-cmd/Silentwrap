@@ -191,7 +191,7 @@ function Install-Older {
     $tries = if (Get-Optional $App.installer 'mirrors') { 4 } else { 1 }
     foreach ($try in 1..$tries) {
         # By default this says it's a browser, and VideoLAN shows browsers a page instead.
-        Invoke-WebRequest -Uri $Older.Url -OutFile $file -UseBasicParsing -UserAgent 'Silentwrap'
+        Invoke-WebRequest -Uri $Older.Url -OutFile $file -UseBasicParsing -UserAgent 'Silentwrap' -MaximumRetryCount 4 -RetryIntervalSec 15
         $hash = (Get-FileHash -LiteralPath $file).Hash
         if ($hash -eq $Older.Sha256) { break }
         Write-Output "      try $try gave $((Get-Item -LiteralPath $file).Length) bytes with SHA-256 $hash"
@@ -274,7 +274,8 @@ function Get-ElementName {
 function Get-MicrosoftTool {
     $pin = (Import-PowerShellDataFile (Join-Path $repository 'Silentwrap/Data/Dependencies.psd1')).IntuneWinAppUtil
     $path = Join-Path $work 'IntuneWinAppUtil.exe'
-    Invoke-WebRequest -Uri $pin.Url -OutFile $path -UseBasicParsing
+    # Every app's test asks for this at the same time, and a busy server answers with 503.
+    Invoke-WebRequest -Uri $pin.Url -OutFile $path -UseBasicParsing -MaximumRetryCount 4 -RetryIntervalSec 15
     if ((Get-FileHash -LiteralPath $path).Hash -ne $pin.Sha256) { throw "Microsoft's tool isn't the pinned file" }
     $path
 }
