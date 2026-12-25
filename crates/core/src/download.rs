@@ -141,12 +141,16 @@ impl std::error::Error for DownloadError {}
 /// Gets the bytes so far and, if known, the full size. `Break` stops the download.
 pub type Progress<'a> = dyn FnMut(u64, Option<u64>) -> ControlFlow<()> + 'a;
 
-/// Where installers are kept, so making a second package doesn't download again.
-pub fn folder() -> PathBuf {
+/// Silentwrap's own folder on this PC.
+pub(crate) fn data_folder() -> PathBuf {
     std::env::var_os("LOCALAPPDATA")
         .map_or_else(std::env::temp_dir, PathBuf::from)
         .join("Silentwrap")
-        .join("Downloads")
+}
+
+/// Where installers are kept, so making a second package doesn't download again.
+pub fn folder() -> PathBuf {
+    data_folder().join("Downloads")
 }
 
 /// Downloads the app's installer into `folder` and returns its path.

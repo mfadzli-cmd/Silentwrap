@@ -7,14 +7,14 @@ use std::collections::BTreeMap;
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::thread;
 
 use serde::{Deserialize, Serialize};
 use silentwrap_core::catalog::{App, Catalog};
 use silentwrap_core::download::{self, DownloadError, Problem};
-use silentwrap_core::network;
 use silentwrap_core::package::{self, Audience, Choices, Target};
+use silentwrap_core::{network, updates};
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State, Theme, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
@@ -25,15 +25,23 @@ const REQUEST_AN_APP: &str =
 const DOWNLOADS_AT_ONCE: usize = 3;
 
 struct Silentwrap {
-    catalog: Catalog,
+    catalog: RwLock<Catalog>,
+    /// Off with --no-update: use the app list inside this program.
+    look_for_updates: bool,
     /// Set to stop the packages being made now. Each run has its own.
     cancel: Mutex<Arc<AtomicBool>>,
 }
 
 impl Silentwrap {
-    fn app(&self, id: &str) -> Result<&App, String> {
-        self.catalog
+    fn catalog(&self) -> Catalog {
+        let catalog = self.catalog.read().unwrap_or_else(PoisonError::into_inner);
+        catalog.clone()
+    }
+
+    fn app(&self, id: &str) -> Result<App, String> {
+        self.catalog()
             .find(id)
+            .cloned()
             .ok_or_else(|| format!("Silentwrap doesn't support '{id}'."))
     }
 
@@ -43,6 +51,13 @@ impl Silentwrap {
         *current = Arc::default();
         current.clone()
     }
+}
+
+#[derive(Serialize)]
+struct AppList {
+    apps: Vec<AppInfo>,
+    /// The day of the list, as YYYY-MM-DD.
+    day: String,
 }
 
 #[derive(Serialize)]
@@ -180,7 +195,7 @@ struct Address {
 }
 
 #[tauri::command]
-fn apps(state: State<Silentwrap>) -> Vec<AppInfo> {
+fn apps(state: State<Silentwrap>) -> AppList {
     let info = |app: &App| AppInfo {
         id: app.id.clone(),
         name: app.name.clone(),
@@ -198,19 +213,39 @@ fn apps(state: State<Silentwrap>) -> Vec<AppInfo> {
             })
             .collect(),
     };
-    state.catalog.apps.iter().map(info).collect()
+    let catalog = state.catalog();
+    AppList {
+        apps: catalog.apps.iter().map(info).collect(),
+        day: catalog.day().to_owned(),
+    }
+}
+
+/// Looks for a newer app list. Without one, the list on this PC still works.
+#[tauri::command(async)]
+fn update_apps(state: State<Silentwrap>) -> Result<(), String> {
+    if !state.look_for_updates {
+        return Ok(());
+    }
+    let folder = updates::folder();
+    updates::update(&folder).map_err(|e| e.to_string())?;
+    let mut catalog = state
+        .catalog
+        .write()
+        .unwrap_or_else(PoisonError::into_inner);
+    *catalog = updates::saved(&folder);
+    Ok(())
 }
 
 #[tauri::command]
 fn preview(state: State<Silentwrap>, job: Job) -> Result<Commands, String> {
     let (install, uninstall) =
-        package::preview(state.app(&job.id)?, &job.choices()).map_err(|e| e.to_string())?;
+        package::preview(&state.app(&job.id)?, &job.choices()).map_err(|e| e.to_string())?;
     Ok(Commands { install, uninstall })
 }
 
 #[tauri::command]
 fn intune_values(state: State<Silentwrap>, job: Job) -> Result<Vec<Section>, String> {
-    let sections = package::intune_values(state.app(&job.id)?, job.audience());
+    let sections = package::intune_values(&state.app(&job.id)?, job.audience());
     Ok(sections
         .into_iter()
         .map(|s| Section {
@@ -252,7 +287,7 @@ fn make(
                     if cancel.load(Ordering::Relaxed) {
                         return;
                     }
-                    if let Some(end) = make_one(app, job, to, &folder, &cancel, &report) {
+                    if let Some(end) = make_one(&app, job, to, &folder, &cancel, &report) {
                         report(end);
                     }
                 }
@@ -318,7 +353,7 @@ fn make_from_file(
     file: PathBuf,
 ) -> Result<PathBuf, String> {
     package::make(
-        state.app(&job.id)?,
+        &state.app(&job.id)?,
         &job.choices(),
         &file,
         to.into(),
@@ -333,6 +368,7 @@ fn check_network(state: State<Silentwrap>, ids: Vec<String>) -> Result<Network, 
         .iter()
         .map(|id| state.app(id))
         .collect::<Result<Vec<_>, _>>()?;
+    let apps: Vec<_> = apps.iter().collect();
     let results = network::check(&apps);
     let blocked: Vec<_> = results
         .iter()
@@ -389,7 +425,7 @@ fn choose_option_file(
     id: String,
     option: String,
 ) -> Option<PathBuf> {
-    let options = &state.app(&id).ok()?.options;
+    let options = state.app(&id).ok()?.options;
     let wanted = options.iter().find(|o| o.id == option)?.file.as_ref()?;
     let extension = Path::new(&wanted.name).extension()?.to_str()?;
     app.dialog()
@@ -441,15 +477,23 @@ fn set_title_bar(window: WebviewWindow, theme: &str) -> tauri::Result<()> {
 }
 
 fn main() {
+    let look_for_updates = !std::env::args().any(|arg| arg == "--no-update");
+    let catalog = if look_for_updates {
+        updates::saved(&updates::folder())
+    } else {
+        Catalog::built_in()
+    };
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .manage(Silentwrap {
-            catalog: Catalog::built_in(),
+            catalog: RwLock::new(catalog),
+            look_for_updates,
             cancel: Mutex::default(),
         })
         .invoke_handler(tauri::generate_handler![
             apps,
+            update_apps,
             preview,
             intune_values,
             make,

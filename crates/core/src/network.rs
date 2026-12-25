@@ -7,6 +7,7 @@ use std::thread;
 use crate::catalog::App;
 use crate::download::{DownloadError, Problem, split};
 use crate::http::{Client, Failure, Response};
+use crate::updates;
 
 /// One address that has to be reachable, always over https on port 443.
 #[derive(Debug)]
@@ -17,7 +18,7 @@ pub struct Address {
     pub result: Result<(), DownloadError>,
 }
 
-/// Tries every address the apps need, without downloading the apps.
+/// Tries every address the apps and the app list need, without downloading the apps.
 pub fn check(apps: &[&App]) -> Vec<Address> {
     let client = Client::default();
     check_with(apps, &|host, path| client.get(host, path, None))
@@ -46,6 +47,12 @@ fn check_with(apps: &[&App], get: &Get) -> Vec<Address> {
             }
         }
     }
+
+    wanted.push((
+        updates::HOST,
+        updates::PATH,
+        vec!["New app versions".to_owned()],
+    ));
 
     thread::scope(|scope| {
         let running: Vec<_> = wanted
@@ -100,10 +107,14 @@ fn request_at(apps: &[&App], problems: &[&DownloadError], now: &str) -> String {
         }
     }
 
-    let mut text = format!(
-        "Please allow these downloads so we can patch {}.\n\n",
-        names.join(", ")
-    );
+    let mut text = if names.is_empty() {
+        "Please allow this download, so we hear about new app versions to patch.\n\n".to_owned()
+    } else {
+        format!(
+            "Please allow these downloads so we can patch {}.\n\n",
+            names.join(", ")
+        )
+    };
     list(&mut text, "Addresses:", &hosts);
     let mirrored: Vec<_> = apps
         .iter()
@@ -134,6 +145,9 @@ fn request_at(apps: &[&App], problems: &[&DownloadError], now: &str) -> String {
         );
     }
 
+    if apps.is_empty() {
+        return text;
+    }
     text.push_str("\nIf they can't be allowed, please download these files and send them to us:\n");
     for app in apps {
         let _ = write!(
@@ -179,6 +193,10 @@ mod tests {
                 assert_eq!(path, "/");
                 answer(403)
             }
+            updates::HOST => {
+                assert_eq!(path, updates::PATH);
+                answer(200)
+            }
             _ => {
                 assert!(path.ends_with(".exe"));
                 answer(302)
@@ -198,6 +216,7 @@ mod tests {
                     true
                 ),
                 ("other.example", "Other".into(), false),
+                ("raw.githubusercontent.com", "New app versions".into(), true),
             ]
         );
     }
@@ -242,6 +261,19 @@ https://github.com/notepad-plus-plus/notepad-plus-plus/releases/download/v8.9.9.
 SHA-256: ce3267f5c4e7e42f847e00f4b20234da6150647203033cdde34a69593efc3152
 "
         );
+    }
+
+    #[test]
+    fn the_app_list_can_be_the_only_thing_blocked() {
+        let problem = DownloadError {
+            problem: Problem::Refused(403),
+            host: updates::HOST.into(),
+            code: None,
+        };
+        let text = request_at(&[], &[&problem], "now");
+        assert!(text.starts_with("Please allow this download, so"));
+        assert!(text.contains("Addresses:  raw.githubusercontent.com\n"));
+        assert!(text.ends_with("Seen at:    now\n"));
     }
 
     #[test]

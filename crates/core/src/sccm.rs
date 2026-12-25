@@ -154,7 +154,7 @@ mod tests {
 
     #[test]
     fn looks_for_files_and_products() {
-        let catalog = Catalog::built_in();
+        let catalog = Catalog::sample();
         let zip = script(catalog.find("7-zip").unwrap(), Audience::AlreadyInstalled);
         assert!(zip.contains("New-CMDetectionClauseFile -Is64Bit -Path '%ProgramFiles%\\7-Zip' -FileName '7zFM.exe' -PropertyType Version"));
         assert!(zip.contains(

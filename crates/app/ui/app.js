@@ -11,6 +11,10 @@ const TARGETS = {
 };
 
 let apps = [];
+/** The day of the app list, and what is known about a newer one. */
+let list = { day: '', state: 'looking', problem: '' };
+/** A newer app list that waits until no packages are being made or shown. */
+let newer = null;
 /** What the admin chose, by app id. An app without an entry has the usual options. */
 const choices = {};
 const picked = new Set();
@@ -92,6 +96,7 @@ const VIEWS = { pick, options, export: exportTo, making, blocked, done, network 
 const STEP = { pick: 'pick', options: 'options', export: 'export', making: 'export', blocked: 'export', done: 'export', network: 'network' };
 
 function show(name, ...args) {
+  if (!run) useNewerList();
   view = name;
   onDrop = null;
   footer.replaceChildren();
@@ -112,6 +117,49 @@ function updateSteps() {
     if (current) step.setAttribute('aria-current', target === 'network' ? 'page' : 'step');
     else step.removeAttribute('aria-current');
   }
+}
+
+// ---- The app list
+
+function useNewerList() {
+  if (!newer) return;
+  apps = newer.apps;
+  list.day = newer.day;
+  newer = null;
+  for (const id of picked) if (!byId(id)) picked.delete(id);
+}
+
+const listNote = h('p', { class: 'muted' });
+function updateListNote() {
+  listNote.textContent = {
+    looking: 'Looking for a newer app list…',
+    newest: `App list from ${formatDay(list.day)}.`,
+    failed: `This app list is from ${formatDay(list.day)}. We couldn’t get the newest one. ${list.problem}`,
+  }[list.state];
+}
+
+async function lookForNewerList() {
+  try {
+    await invoke('update_apps');
+    newer = await invoke('apps');
+    list.state = 'newest';
+  } catch (error) {
+    list.state = 'failed';
+    list.problem = String(error);
+  }
+  const changed = newer && JSON.stringify(newer.apps) !== JSON.stringify(apps);
+  if (!changed && newer) useNewerList();
+  if (changed && view === 'pick' && !run) {
+    const typed = main.querySelector('#search').value;
+    const typing = document.activeElement.id === 'search';
+    show('pick');
+    const search = main.querySelector('#search');
+    search.value = typed;
+    search.dispatchEvent(new Event('input'));
+    if (typing) search.focus();
+  }
+  updateListNote();
+  if (list.state === 'failed') say(listNote.textContent);
 }
 
 // ---- 1. Pick apps
@@ -140,7 +188,7 @@ function pick() {
       h('td', { class: 'mono' }, app.version),
       h('td', {}, good(formatDay(app.tested))),
       h('td', { class: 'muted' }, app.options.length ? count(app.options.length, 'option') : 'None')));
-  const list = table(['App', 'Newest version', 'Tested', 'Options'], rows, { class: 'pick' });
+  const found = table(['App', 'Newest version', 'Tested', 'Options'], rows, { class: 'pick' });
   const none = h('section', { class: 'panel pad', hidden: true },
     h('h2', {}, 'We don’t support that app yet'),
     h('p', {}, 'Request it and we’ll look at adding it.'));
@@ -149,27 +197,28 @@ function pick() {
     type: 'search',
     oninput: () => {
       const wanted = search.value.trim().toLowerCase();
-      let found = 0;
+      let matches = 0;
       apps.forEach((app, i) => {
         rows[i].hidden = !app.name.toLowerCase().includes(wanted);
-        if (!rows[i].hidden) found += 1;
+        if (!rows[i].hidden) matches += 1;
       });
-      list.hidden = found === 0;
-      none.hidden = found !== 0;
-      say(found === 0 ? 'We don’t support that app yet' : `${count(found, 'app')} found`);
+      found.hidden = matches === 0;
+      none.hidden = matches !== 0;
+      say(matches === 0 ? 'We don’t support that app yet' : `${count(matches, 'app')} found`);
     },
   });
 
   footer.append(status, next);
   update();
+  updateListNote();
   return [
     h('div', { class: 'spread' },
       heading('Patch the apps Windows Update doesn’t',
         `${count(apps.length, 'app')} supported. We install and uninstall every version before it appears here.`),
       h('div', { class: 'field search' }, h('label', { for: 'search' }, 'Find an app'), search)),
-    list,
+    found,
     none,
-    h('div', {}, link('Request an app', () => invoke('request_an_app'))),
+    h('div', { class: 'stack' }, h('div', {}, link('Request an app', () => invoke('request_an_app'))), listNote),
   ];
 }
 
@@ -619,6 +668,7 @@ listen('tauri://drag-drop', ({ payload }) => {
 });
 
 document.body.append(announcer);
-apps = await invoke('apps');
+({ apps, day: list.day } = await invoke('apps'));
 folder = localStorage.getItem('folder') ?? await invoke('default_folder');
 show('pick');
+lookForNewerList();

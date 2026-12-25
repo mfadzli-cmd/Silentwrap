@@ -8,6 +8,7 @@ Silentwrap is being rewritten in Rust, as one program that turns a tested catalo
 - `silentwrap make` downloads an app, checks it against the catalog, and makes a `.intunewin` file with its settings, an SCCM source folder with a script that creates the application, or a plain folder.
 - The catalog has ten apps: 7-Zip, Acrobat Reader, Chrome, KeePassXC, Firefox, Notepad++, PuTTY, VLC, WinZip and Zoom. Each one is installed, updated from an older version and uninstalled on a Windows machine before it goes in.
 - Every night, GitHub looks for new versions of the apps, tests them, and proposes the ones that pass for the catalog.
+- Silentwrap gets the newest app list by itself, so a new app version doesn't need a new Silentwrap. It only uses a list with our signature.
 - Apps have their own options, such as leaving out the desktop shortcut or adding a WinZip licence file.
 - Packages hold the vendor's installer and two short batch files. They need no PowerShell on the PCs being patched.
 - By default a package only updates PCs that already have the app. `--everyone` also installs it where it's missing.

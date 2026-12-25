@@ -8,12 +8,16 @@ use std::fmt;
 use serde::Deserialize;
 
 const BUILT_IN: &str = include_str!("../../../catalog/catalog.json");
-const SCHEMA: u32 = 1;
+pub(crate) const SCHEMA: u32 = 1;
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Catalog {
     schema: u32,
+    /// When this list was published, such as "2026-12-24T09:30:00Z". Empty in
+    /// the one that ships inside the program.
+    #[serde(default)]
+    pub published: String,
     pub apps: Vec<App>,
 }
 
@@ -150,6 +154,12 @@ impl Catalog {
         Self::from_json(BUILT_IN).expect("the built-in catalog is checked by a test")
     }
 
+    /// A copy that stays the same, for tests that look at versions.
+    #[cfg(test)]
+    pub fn sample() -> Self {
+        Self::from_json(include_str!("../testdata/catalog.json")).expect("a valid catalog")
+    }
+
     pub fn from_json(json: &str) -> Result<Self, CatalogError> {
         let catalog: Self = serde_json::from_str(json).map_err(|e| CatalogError(e.to_string()))?;
         if catalog.schema != SCHEMA {
@@ -166,6 +176,18 @@ impl Catalog {
             }
         }
         Ok(catalog)
+    }
+
+    /// The day of this list, as YYYY-MM-DD: when it was published, or else the
+    /// last day one of its versions was tested.
+    pub fn day(&self) -> &str {
+        match self.published.get(..10) {
+            Some(day) => day,
+            None => {
+                let tested = self.apps.iter().map(|app| app.tested.as_str());
+                tested.max().unwrap_or_default()
+            }
+        }
     }
 
     pub fn find(&self, id: &str) -> Option<&App> {
@@ -185,7 +207,7 @@ impl App {
     /// Notepad++, for tests.
     #[cfg(test)]
     pub fn sample() -> Self {
-        let app = Catalog::built_in().find("notepad-plus-plus").cloned();
+        let app = Catalog::sample().find("notepad-plus-plus").cloned();
         app.expect("the catalog has Notepad++")
     }
 
@@ -359,7 +381,7 @@ mod tests {
 
     #[test]
     fn finds_an_app_by_id() {
-        let catalog = Catalog::built_in();
+        let catalog = Catalog::sample();
         let app = catalog.find("Notepad-Plus-Plus").unwrap();
         assert_eq!(app.package_name(), "Notepad++_8.9.9.1");
         assert!(catalog.find("nope").is_none());

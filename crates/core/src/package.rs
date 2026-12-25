@@ -379,7 +379,7 @@ mod tests {
     #[test]
     fn a_licence_file_goes_into_the_package() {
         let (mut app, dir, installer) = setup();
-        app.options = Catalog::built_in().find("winzip").unwrap().options.clone();
+        app.options = Catalog::sample().find("winzip").unwrap().options.clone();
         let make = |file: Option<&str>| {
             let mut choices = Choices {
                 options: vec!["licence".into()],
@@ -405,7 +405,7 @@ mod tests {
 
     #[test]
     fn intune_gets_the_rules_for_each_kind_of_detection() {
-        let catalog = Catalog::built_in();
+        let catalog = Catalog::sample();
         let settings = |id| {
             let text = intune_settings(catalog.find(id).unwrap(), Audience::AlreadyInstalled);
             text.split_whitespace().collect::<Vec<_>>().join(" ")

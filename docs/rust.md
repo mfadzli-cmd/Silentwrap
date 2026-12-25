@@ -26,6 +26,7 @@ cargo run -- check
 | `--file INSTALLER` | Uses an installer you already have. It must be exactly the file in the catalog. |
 | `--option ID` | Turns on one of the app's options, as shown by `list`. Some need a file of yours: `--option licence=C:\Files\WinZip.wzmul`. |
 | `--everyone` | Also installs the app on PCs that don't have it. |
+| `--no-update` | Uses the app list inside the program, without looking for a newer one. The window takes this too. |
 
 ## If a download is blocked
 
@@ -59,6 +60,7 @@ The vendor's installer, `install.cmd` and `uninstall.cmd`. Open the two batch fi
 |---|---|
 | `catalog/catalog.json` | The supported apps |
 | `catalog/sources.json` | Where to look for new versions of them |
+| `catalog/public-key.txt` | What Silentwrap checks a new app list against |
 | `crates/core` | Everything Silentwrap does |
 | `crates/cli` | The command line |
 | `crates/app` | The window: a small [Tauri](https://tauri.app) program that shows the pages in `crates/app/ui` |
@@ -85,3 +87,11 @@ A file version can be misleading. The Notepad++ 8.9.9.1 program calls itself "8.
 Every night, `.github/workflows/nightly.yml` looks for new versions in Microsoft's public winget catalog. It downloads each new installer from the vendor and checks that its SHA-256 is the one winget lists. Then it tests all the apps, each on a Windows machine of its own. The new versions that pass go into one pull request, and merging it puts them in the catalog. Nothing changes without that.
 
 A failed run means that an app didn't pass, new version or not. A new version that only winget or only the vendor has so far gives a warning, and is tried again the next night.
+
+## How a new version reaches you
+
+A change to the catalog on `main` is signed by `.github/workflows/publish-catalog.yml` and put on the `catalog` branch. Silentwrap gets it from there, over https from `raw.githubusercontent.com`, when the window opens and before `list` and `make`.
+
+The list decides what runs as SYSTEM on your PCs, so Silentwrap uses it only if the signature is right, and never goes back to an older one. If that address is blocked, Silentwrap says so and uses the last list it has.
+
+The private key is only in this repository's secret `CATALOG_KEY`. It can't be read back. To replace it, make a new Ed25519 key, save the private half there (PKCS #8, as base64) and the public half in `catalog/public-key.txt`. Copies of Silentwrap from before that keep the last list they have, and need the new release to get newer ones.

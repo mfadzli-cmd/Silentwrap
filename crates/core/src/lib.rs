@@ -12,3 +12,4 @@ pub mod network;
 pub mod package;
 mod report;
 mod sccm;
+pub mod updates;
