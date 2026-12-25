@@ -1,0 +1,340 @@
+1OUpmBuXUbQ2z7HNHNO+urKqMrd9OU6HUW+GstT4L7BnBvtJQCkyNnqRJ4QQEiZT8HCv0bP9jeguAR26LYNQDA==
+{
+  "schema": 1,
+  "published": "2026-12-25T01:38:55Z",
+  "apps": [
+    {
+      "id": "7-zip",
+      "name": "7-Zip",
+      "publisher": "Igor Pavlov",
+      "version": "26.06",
+      "tested": "2026-12-24",
+      "installer": {
+        "url": "https://github.com/ip7z/7zip/releases/download/26.06/7z2606-x64.exe",
+        "file_name": "7z2606-x64.exe",
+        "sha256": "9b697f65ecc2d9b0152f5ee96d72dde522a7827690349d9307935dacf40f42ec",
+        "hosts": [
+          "github.com",
+          "release-assets.githubusercontent.com"
+        ]
+      },
+      "install_args": "/S",
+      "uninstall": {
+        "program": "%ProgramW6432%\\7-Zip\\Uninstall.exe",
+        "args": "/S"
+      },
+      "detect": {
+        "file": {
+          "folder": "7-Zip",
+          "name": "7zFM.exe"
+        }
+      },
+      "detect_version": "26.6",
+      "options": []
+    },
+    {
+      "id": "acrobat-reader",
+      "name": "Adobe Acrobat Reader",
+      "publisher": "Adobe",
+      "version": "26.003.22210",
+      "tested": "2026-12-24",
+      "installer": {
+        "url": "https://ardownload3.adobe.com/pub/adobe/acrobat/win/AcrobatDC/2600322210/AcroRdrDCx642600322210_MUI.exe",
+        "file_name": "AcroRdrDCx642600322210_MUI.exe",
+        "sha256": "0e2c062df26adb292878e1718cf184a42e4bd04f5d7921f6fdbf4d0d29144e00",
+        "hosts": [
+          "ardownload3.adobe.com"
+        ]
+      },
+      "install_args": "-sfx_nu /sAll /rs /rps /msi EULA_ACCEPT=YES",
+      "uninstall": {
+        "msi_product": "{AC76BA86-1033-FF00-7760-BC15014EA700}"
+      },
+      "detect": {
+        "registry": {
+          "key": "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{AC76BA86-1033-FF00-7760-BC15014EA700}",
+          "version_value": "DisplayVersion"
+        }
+      },
+      "options": [
+        {
+          "id": "no-desktop-shortcut",
+          "label": "Leave out the desktop shortcut",
+          "install_args": "DISABLEDESKTOPSHORTCUT=1"
+        },
+        {
+          "id": "no-updater",
+          "label": "Leave out Adobe's own update service",
+          "install_args": "DISABLE_ARM_SERVICE_INSTALL=1"
+        }
+      ]
+    },
+    {
+      "id": "chrome",
+      "name": "Google Chrome",
+      "publisher": "Google",
+      "version": "159.0.8154.113",
+      "tested": "2026-12-24",
+      "installer": {
+        "url": "https://dl.google.com/dl/chrome/install/googlechromestandaloneenterprise64.msi",
+        "file_name": "googlechromestandaloneenterprise64.msi",
+        "sha256": "530d3deb436dda7d8f83c03a86043b31023d1dff9f853000916467630a3fe6b9",
+        "hosts": [
+          "dl.google.com"
+        ],
+        "newest_only": true
+      },
+      "uninstall": {
+        "msi_product": "{3BB9EA8C-8ED1-32BE-B987-81824D84FA03}"
+      },
+      "detect": {
+        "file": {
+          "folder": "Google\\Chrome\\Application",
+          "name": "chrome.exe"
+        }
+      },
+      "options": [
+        {
+          "id": "no-desktop-shortcut",
+          "label": "Leave out the desktop shortcut",
+          "remove_shortcuts": [
+            "Google Chrome.lnk"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "keepassxc",
+      "name": "KeePassXC",
+      "publisher": "KeePassXC Team",
+      "version": "2.8.0",
+      "tested": "2026-12-24",
+      "installer": {
+        "url": "https://github.com/keepassxreboot/keepassxc/releases/download/2.8.0/KeePassXC-2.8.0-x64.msi",
+        "file_name": "KeePassXC-2.8.0-x64.msi",
+        "sha256": "4f105af5ba780428718c8be5614cf95deceed5cb3b474a9bd624c5df81cec6e5",
+        "hosts": [
+          "github.com",
+          "release-assets.githubusercontent.com"
+        ]
+      },
+      "uninstall": {
+        "msi_product": "{7B154FB8-DD64-452C-9B09-64AD98205DE1}"
+      },
+      "detect": {
+        "file": {
+          "folder": "KeePassXC",
+          "name": "KeePassXC.exe"
+        }
+      },
+      "options": []
+    },
+    {
+      "id": "firefox",
+      "name": "Mozilla Firefox",
+      "publisher": "Mozilla",
+      "version": "162.0.2",
+      "tested": "2026-12-24",
+      "installer": {
+        "url": "https://download-installer.cdn.mozilla.net/pub/firefox/releases/162.0.2/win64/en-US/Firefox%20Setup%20162.0.2.exe",
+        "file_name": "Firefox Setup 162.0.2.exe",
+        "sha256": "5c5920bc40f1bc130adfefa1a97ccf39153f9fac7ebcacbb40788f605a7d7b93",
+        "hosts": [
+          "download-installer.cdn.mozilla.net"
+        ]
+      },
+      "install_args": "/S /PreventRebootRequired=true",
+      "uninstall": {
+        "program": "%ProgramW6432%\\Mozilla Firefox\\uninstall\\helper.exe",
+        "args": "/S"
+      },
+      "detect": {
+        "registry": {
+          "key": "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Mozilla Firefox",
+          "version_value": "DisplayVersion"
+        }
+      },
+      "options": [
+        {
+          "id": "no-desktop-shortcut",
+          "label": "Leave out the desktop shortcut",
+          "remove_shortcuts": [
+            "Firefox.lnk"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "notepad-plus-plus",
+      "name": "Notepad++",
+      "publisher": "Notepad++ Team",
+      "version": "8.9.9.1",
+      "tested": "2026-12-23",
+      "installer": {
+        "url": "https://github.com/notepad-plus-plus/notepad-plus-plus/releases/download/v8.9.9.1/npp.8.9.9.1.Installer.x64.exe",
+        "file_name": "npp.8.9.9.1.Installer.x64.exe",
+        "sha256": "ce3267f5c4e7e42f847e00f4b20234da6150647203033cdde34a69593efc3152",
+        "hosts": [
+          "github.com",
+          "release-assets.githubusercontent.com"
+        ]
+      },
+      "install_args": "/S",
+      "uninstall": {
+        "program": "%ProgramW6432%\\Notepad++\\uninstall.exe",
+        "args": "/S"
+      },
+      "detect": {
+        "registry": {
+          "key": "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Notepad++",
+          "version_value": "DisplayVersion"
+        }
+      },
+      "options": [
+        {
+          "id": "no-updater",
+          "label": "Leave out Notepad++'s own updater",
+          "install_args": "/noUpdater"
+        },
+        {
+          "id": "close-if-open",
+          "label": "Close Notepad++ if it's open (without this, the install fails while it's open)",
+          "install_args": "/closeRunningNpp"
+        }
+      ]
+    },
+    {
+      "id": "putty",
+      "name": "PuTTY",
+      "publisher": "Simon Tatham",
+      "version": "0.85",
+      "tested": "2026-12-24",
+      "installer": {
+        "url": "https://the.earth.li/~sgtatham/putty/0.85/w64/putty-64bit-0.85-installer.msi",
+        "file_name": "putty-64bit-0.85-installer.msi",
+        "sha256": "2213ebacf962b709411d654a40087508a694756bc4e41c5a1c24ad86596b2511",
+        "hosts": [
+          "the.earth.li"
+        ]
+      },
+      "uninstall": {
+        "msi_product": "{3B0346D3-155D-43E5-9561-B9BE51CF2EB6}"
+      },
+      "detect": {
+        "msi": {
+          "folder": "PuTTY",
+          "name": "putty.exe"
+        }
+      },
+      "options": []
+    },
+    {
+      "id": "vlc",
+      "name": "VLC media player",
+      "publisher": "VideoLAN",
+      "version": "3.0.24",
+      "tested": "2026-12-24",
+      "installer": {
+        "url": "https://get.videolan.org/vlc/3.0.24/win64/vlc-3.0.24-win64.msi?https=1",
+        "file_name": "vlc-3.0.24-win64.msi",
+        "sha256": "22172095ce4c2d5f5b600bb4c142d78105db29a77fa59a931941876f3b20f6d0",
+        "hosts": [
+          "get.videolan.org"
+        ],
+        "mirrors": true
+      },
+      "uninstall": {
+        "msi_product": "{585C109D-9729-4B98-A2B8-EACD8885D115}"
+      },
+      "detect": {
+        "file": {
+          "folder": "VideoLAN\\VLC",
+          "name": "vlc.exe"
+        }
+      },
+      "options": [
+        {
+          "id": "no-desktop-shortcut",
+          "label": "Leave out the desktop shortcut",
+          "remove_shortcuts": [
+            "VLC media player.lnk"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "winzip",
+      "name": "WinZip",
+      "publisher": "Corel",
+      "version": "29.0.16416",
+      "tested": "2026-12-24",
+      "installer": {
+        "url": "https://download.winzip.com/winzip290-64.msi",
+        "file_name": "winzip290-64.msi",
+        "sha256": "9cace8d99ffa8b467fe23b2b083cd6d155c9f8021c07495da6d0477e31cd21f1",
+        "hosts": [
+          "download.winzip.com"
+        ]
+      },
+      "uninstall": {
+        "msi_product": "{CD95F661-A5C4-44F5-A6AA-ECDD91C24161}"
+      },
+      "detect": {
+        "msi": {
+          "folder": "WinZip",
+          "name": "winzip64.exe"
+        }
+      },
+      "options": [
+        {
+          "id": "licence",
+          "label": "Add your multi-user licence file, WinZip.wzmul (anyone who can open the package can read it)",
+          "file": {
+            "label": "WinZip licence file",
+            "folder": "WinZip",
+            "name": "WinZip.wzmul"
+          }
+        },
+        {
+          "id": "no-desktop-shortcut",
+          "label": "Leave out the desktop shortcuts",
+          "install_args": "ADDDESKTOPICON=0"
+        }
+      ]
+    },
+    {
+      "id": "zoom",
+      "name": "Zoom Workplace",
+      "publisher": "Zoom",
+      "version": "7.3.0.55624",
+      "tested": "2026-12-24",
+      "installer": {
+        "url": "https://zoom.us/client/7.3.0.55624/ZoomInstallerFull.msi?archType=x64",
+        "file_name": "ZoomInstallerFull.msi",
+        "sha256": "04b389e4f8bff57d3894878d12d380f41cdb31021e1c57e29403f2d0c5d2093b",
+        "hosts": [
+          "zoom.us",
+          "cdn.zoom.us"
+        ]
+      },
+      "uninstall": {
+        "msi_product": "{FBFA7D1E-0384-45C0-BE31-1A23D56A4573}"
+      },
+      "detect": {
+        "file": {
+          "folder": "Zoom\\bin",
+          "name": "Zoom.exe"
+        }
+      },
+      "options": [
+        {
+          "id": "no-desktop-shortcut",
+          "label": "Leave out the desktop shortcut",
+          "remove_shortcuts": [
+            "Zoom Workplace.lnk"
+          ]
+        }
+      ]
+    }
+  ]
+}
