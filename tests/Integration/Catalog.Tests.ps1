@@ -20,7 +20,19 @@ AfterAll {
 
 Describe 'The live winget catalog' -Tag 'Integration' {
     It 'has a packageable installer for <Id>' -ForEach $apps {
-        $installer = Get-SWCatalogInstaller -Id $Id -ErrorAction Stop
+        # GitHub's file server answers 503 when it's busy. Anything else is a real failure.
+        foreach ($attempt in 1..4) {
+            try {
+                $installer = Get-SWCatalogInstaller -Id $Id -ErrorAction Stop
+                break
+            }
+            catch {
+                if ($attempt -eq 4 -or "$_" -notmatch '\b503\b') {
+                    throw
+                }
+                Start-Sleep -Seconds (10 * $attempt)
+            }
+        }
         $installer.Version | Should -Not -BeNullOrEmpty
         $installer.InstallerKind | Should -BeIn @('Msi', 'Exe')
         $installer.InstallerUrl | Should -Match '^https://'
