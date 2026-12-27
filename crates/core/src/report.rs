@@ -5,7 +5,9 @@ use crate::commands;
 use crate::package::{Audience, Choices};
 
 pub fn html(app: &App, choices: &Choices, options: &[&AppOption]) -> String {
-    let tested = if options.is_empty() {
+    let tested = if app.is_own() {
+        "This is your own installer. Silentwrap hasn't tested it, so try it on a test PC before everyone gets it.".to_owned()
+    } else if options.is_empty() {
         format!(
             "Silentwrap installed, detected and uninstalled this exact file on a clean Windows PC on {}.",
             app.tested
@@ -25,7 +27,14 @@ pub fn html(app: &App, choices: &Choices, options: &[&AppOption]) -> String {
     let mut rows = vec![
         ("App", format!("{} {}", app.name, app.version)),
         ("Publisher", app.publisher.clone()),
-        ("Downloaded from", app.installer.url.clone()),
+        (
+            "Installer",
+            if app.is_own() {
+                format!("{}, added by you", app.installer.file_name)
+            } else {
+                app.installer.url.clone()
+            },
+        ),
         ("SHA-256", app.installer.sha256.clone()),
         ("Installs with", commands::install_line(app, options)),
         (
@@ -43,6 +52,13 @@ pub fn html(app: &App, choices: &Choices, options: &[&AppOption]) -> String {
         ),
         ("Which PCs get it", audience.to_owned()),
     ];
+    if !choices.extra_args.trim().is_empty() {
+        // They can hold a licence key, and this page gets passed around.
+        rows.push((
+            "Your choice",
+            "Extra installer settings, which are only in install.cmd".to_owned(),
+        ));
+    }
     for option in options {
         rows.push(("Your choice", option.label.clone()));
     }

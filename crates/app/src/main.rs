@@ -13,6 +13,7 @@ use std::thread;
 use serde::{Deserialize, Serialize};
 use silentwrap_core::catalog::{App, Catalog};
 use silentwrap_core::download::{self, DownloadError, Problem};
+use silentwrap_core::own::{self, Own};
 use silentwrap_core::package::{self, Audience, Choices, Target};
 use silentwrap_core::{network, updates};
 use tauri::ipc::Channel;
@@ -26,6 +27,8 @@ const DOWNLOADS_AT_ONCE: usize = 3;
 
 struct Silentwrap {
     catalog: RwLock<Catalog>,
+    /// The installers that the admin added, until the window closes.
+    own: RwLock<Vec<Own>>,
     /// Off with --no-update: use the app list inside this program.
     look_for_updates: bool,
     /// Set to stop the packages being made now. Each run has its own.
@@ -38,7 +41,15 @@ impl Silentwrap {
         catalog.clone()
     }
 
+    fn own(&self) -> Vec<Own> {
+        let own = self.own.read().unwrap_or_else(PoisonError::into_inner);
+        own.clone()
+    }
+
     fn app(&self, id: &str) -> Result<App, String> {
+        if let Some(own) = self.own().into_iter().find(|own| own.app.id == id) {
+            return Ok(own.app);
+        }
         self.catalog()
             .find(id)
             .cloned()
@@ -70,6 +81,11 @@ struct AppInfo {
     file_name: String,
     package_name: String,
     options: Vec<OptionInfo>,
+    /// The admin's own installer, not from the catalog.
+    own: bool,
+    /// Whether it can go to only the PCs that already have the app.
+    finds_older: bool,
+    note: Option<&'static str>,
 }
 
 #[derive(Serialize)]
@@ -87,6 +103,8 @@ struct Job {
     options: Vec<String>,
     files: BTreeMap<String, PathBuf>,
     everyone: bool,
+    /// For the admin's own installer: more settings for its command.
+    settings: String,
 }
 
 impl Job {
@@ -103,6 +121,7 @@ impl Job {
             options: self.options.clone(),
             files: self.files.clone(),
             audience: self.audience(),
+            extra_args: self.settings.clone(),
         }
     }
 }
@@ -196,7 +215,7 @@ struct Address {
 
 #[tauri::command]
 fn apps(state: State<Silentwrap>) -> AppList {
-    let info = |app: &App| AppInfo {
+    let info = |app: &App, note| AppInfo {
         id: app.id.clone(),
         name: app.name.clone(),
         version: app.version.clone(),
@@ -212,12 +231,29 @@ fn apps(state: State<Silentwrap>) -> AppList {
                 file: option.file.as_ref().map(|file| file.label.clone()),
             })
             .collect(),
+        own: app.is_own(),
+        finds_older: app.finds_older(),
+        note,
     };
-    let catalog = state.catalog();
+    let (own, catalog) = (state.own(), state.catalog());
+    let own = own.iter().map(|own| info(&own.app, own.note));
     AppList {
-        apps: catalog.apps.iter().map(info).collect(),
+        apps: own
+            .chain(catalog.apps.iter().map(|app| info(app, None)))
+            .collect(),
         day: catalog.day().to_owned(),
     }
+}
+
+/// Adds the admin's own installer to the list, and returns its id.
+#[tauri::command(async)]
+fn add_own(state: State<Silentwrap>, file: PathBuf) -> Result<String, String> {
+    let new = own::read(&file)?;
+    let id = new.app.id.clone();
+    let mut own = state.own.write().unwrap_or_else(PoisonError::into_inner);
+    own.retain(|other| other.app.id != id);
+    own.insert(0, new);
+    Ok(id)
 }
 
 /// Looks for a newer app list. Without one, the list on this PC still works.
@@ -270,6 +306,8 @@ fn make(
         .iter()
         .map(|job| Ok((job, state.app(&job.id)?)))
         .collect::<Result<Vec<_>, String>>()?;
+    let own = state.own();
+    let own_file = |app: &App| own.iter().find(|o| o.app.id == app.id).map(|o| &*o.file);
     let queue = Mutex::new(jobs.into_iter());
     let next = || {
         let mut queue = queue.lock().unwrap_or_else(PoisonError::into_inner);
@@ -287,7 +325,9 @@ fn make(
                     if cancel.load(Ordering::Relaxed) {
                         return;
                     }
-                    if let Some(end) = make_one(&app, job, to, &folder, &cancel, &report) {
+                    if let Some(end) =
+                        make_one(&app, own_file(&app), job, to, &folder, &cancel, &report)
+                    {
                         report(end);
                     }
                 }
@@ -300,29 +340,20 @@ fn make(
 /// Returns how it ended, or nothing if it was cancelled.
 fn make_one(
     app: &App,
+    own_file: Option<&Path>,
     job: &Job,
     to: To,
     folder: &Path,
     cancel: &AtomicBool,
     report: &dyn Fn(Stage),
 ) -> Option<Stage> {
-    report(Stage::Downloading { percent: None });
-    let mut shown = None;
-    let installer = download::download(app, &download::folder(), &mut |done, size| {
-        if cancel.load(Ordering::Relaxed) {
-            return ControlFlow::Break(());
-        }
-        let percent = size.filter(|&size| size > 0).map(|size| done * 100 / size);
-        if percent != shown {
-            shown = percent;
-            report(Stage::Downloading { percent });
-        }
-        ControlFlow::Continue(())
-    });
-    let installer = match installer {
-        Ok(installer) => installer,
-        Err(e) if matches!(e.problem, Problem::Cancelled) => return None,
-        Err(e) => return Some(Stage::Blocked(Blocked::new(app, &e))),
+    let installer = match own_file {
+        Some(file) => file.to_owned(),
+        None => match download(app, cancel, report) {
+            Ok(installer) => installer,
+            Err(e) if matches!(e.problem, Problem::Cancelled) => return None,
+            Err(e) => return Some(Stage::Blocked(Blocked::new(app, &e))),
+        },
     };
     if cancel.load(Ordering::Relaxed) {
         return None;
@@ -336,6 +367,26 @@ fn make_one(
             },
         },
     )
+}
+
+fn download(
+    app: &App,
+    cancel: &AtomicBool,
+    report: &dyn Fn(Stage),
+) -> Result<PathBuf, DownloadError> {
+    report(Stage::Downloading { percent: None });
+    let mut shown = None;
+    download::download(app, &download::folder(), &mut |done, size| {
+        if cancel.load(Ordering::Relaxed) {
+            return ControlFlow::Break(());
+        }
+        let percent = size.filter(|&size| size > 0).map(|size| done * 100 / size);
+        if percent != shown {
+            shown = percent;
+            report(Stage::Downloading { percent });
+        }
+        ControlFlow::Continue(())
+    })
 }
 
 #[tauri::command]
@@ -438,11 +489,16 @@ fn choose_option_file(
 }
 
 #[tauri::command(async)]
-fn choose_installer(app: AppHandle, window: WebviewWindow) -> Option<PathBuf> {
+fn choose_installer(
+    app: AppHandle,
+    window: WebviewWindow,
+    extensions: Vec<String>,
+) -> Option<PathBuf> {
+    let extensions: Vec<_> = extensions.iter().map(String::as_str).collect();
     app.dialog()
         .file()
         .set_parent(&window)
-        .add_filter("Installer", &["exe", "msi"])
+        .add_filter("Installer", &extensions)
         .blocking_pick_file()?
         .into_path()
         .ok()
@@ -488,12 +544,14 @@ fn main() {
         .plugin(tauri_plugin_opener::init())
         .manage(Silentwrap {
             catalog: RwLock::new(catalog),
+            own: RwLock::default(),
             look_for_updates,
             cancel: Mutex::default(),
         })
         .invoke_handler(tauri::generate_handler![
             apps,
             update_apps,
+            add_own,
             preview,
             intune_values,
             make,

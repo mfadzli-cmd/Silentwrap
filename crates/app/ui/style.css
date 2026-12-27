@@ -92,6 +92,7 @@ input[type=text], input[type=search], select {
 input[type=checkbox], input[type=radio] { width: 18px; height: 18px; margin: 0; flex: none; accent-color: var(--accent); }
 .field { display: flex; flex-direction: column; gap: 6px; }
 .field label { font-weight: 600; }
+#settings { max-width: 560px; }
 .search { flex: 0 1 300px; }
 .folder { max-width: 640px; }
 .folder .row { flex-wrap: nowrap; }

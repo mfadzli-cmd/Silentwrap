@@ -186,12 +186,12 @@ function pick() {
           },
         }), app.name)),
       h('td', { class: 'mono' }, app.version),
-      h('td', {}, good(formatDay(app.tested))),
-      h('td', { class: 'muted' }, app.options.length ? count(app.options.length, 'option') : 'None')));
+      app.own ? h('td', { class: 'muted' }, 'Not tested by us') : h('td', {}, good(formatDay(app.tested))),
+      h('td', { class: 'muted' }, app.own ? 'Extra settings' : app.options.length ? count(app.options.length, 'option') : 'None')));
   const found = table(['App', 'Newest version', 'Tested', 'Options'], rows, { class: 'pick' });
   const none = h('section', { class: 'panel pad', hidden: true },
     h('h2', {}, 'We don’t support that app yet'),
-    h('p', {}, 'Request it and we’ll look at adding it.'));
+    h('p', {}, 'Request it and we’ll look at adding it, or use your own .msi file.'));
   const search = h('input', {
     id: 'search',
     type: 'search',
@@ -208,24 +208,49 @@ function pick() {
     },
   });
 
+  const problem = h('p', { role: 'alert' });
+  onDrop = async (file) => {
+    problem.replaceChildren('Reading the file…');
+    try {
+      const id = await invoke('add_own', { file });
+      newer = await invoke('apps');
+      useNewerList();
+      picked.add(id);
+      if (view !== 'pick') return;
+      show('pick');
+      say(`${byId(id).name} ${byId(id).version} added`);
+    } catch (error) {
+      problem.replaceChildren(bad(String(error)));
+    }
+  };
+
   footer.append(status, next);
   update();
   updateListNote();
   return [
     h('div', { class: 'spread' },
       heading('Patch the apps Windows Update doesn’t',
-        `${count(apps.length, 'app')} supported. We install and uninstall every version before it appears here.`),
+        `${count(apps.filter((app) => !app.own).length, 'app')} supported. We install and uninstall every version before it appears here.`),
       h('div', { class: 'field search' }, h('label', { for: 'search' }, 'Find an app'), search)),
     found,
     none,
-    h('div', { class: 'stack' }, h('div', {}, link('Request an app', () => invoke('request_an_app'))), listNote),
+    h('div', { class: 'stack' },
+      h('div', { class: 'row' },
+        button('Use my own .msi', async () => {
+          const file = await invoke('choose_installer', { extensions: ['msi'] });
+          if (file) onDrop?.(file);
+        }),
+        link('Request an app', () => invoke('request_an_app'))),
+      h('p', { class: 'muted' }, 'You can also drop your .msi file here.'),
+      problem,
+      listNote),
   ];
 }
 
 // ---- 2. Set options
 
-const usual = () => ({ options: [], files: {}, everyone: false });
-const job = (id) => ({ id, ...(choices[id] ?? usual()) });
+const usual = (id) => ({ options: [], files: {}, everyone: !byId(id).finds_older, settings: '' });
+const job = (id) => ({ id, ...(choices[id] ?? usual(id)) });
 
 function options() {
   const panel = h('section', { class: 'panel pad' });
@@ -234,37 +259,64 @@ function options() {
       h('strong', {}, app.name), h('span', { class: 'muted' })));
 
   const describe = () => pickedApps().forEach((app, i) => {
-    const { options: chosen, everyone } = job(app.id);
-    items[i].lastChild.textContent = chosen.length || everyone ? 'Your own options' : 'Usual options';
+    const { options: chosen, everyone, settings } = job(app.id);
+    const changed = chosen.length || settings.trim() || everyone !== usual(app.id).everyone;
+    items[i].lastChild.textContent = changed ? 'Your own options' : 'Usual options';
   });
 
   function open(app) {
-    choices[app.id] ??= usual();
+    choices[app.id] ??= usual(app.id);
     const mine = choices[app.id];
     pickedApps().forEach((other, i) => {
       if (other === app) items[i].setAttribute('aria-current', 'true');
       else items[i].removeAttribute('aria-current');
     });
     const code = h('pre', { class: 'code', tabindex: 0, 'aria-label': 'Install command file' });
+    const problem = h('p', { role: 'alert' });
+    let latest = 0;
     const changed = async () => {
       describe();
-      const { install } = await invoke('preview', { job: job(app.id) });
-      code.textContent = install.trim();
+      latest += 1;
+      const turn = latest;
+      let text = '';
+      let error = null;
+      try {
+        text = (await invoke('preview', { job: job(app.id) })).install.trim();
+      } catch (e) {
+        error = bad(String(e));
+      }
+      // Typing can start a second one before the first is back.
+      if (turn !== latest) return;
+      code.textContent = text;
+      problem.replaceChildren(...(error ? [error] : []));
     };
     const who = (everyone, title, text) =>
       h('label', { class: 'choice' },
         h('input', { type: 'radio', name: 'who', checked: mine.everyone === everyone, onchange: () => { mine.everyone = everyone; changed(); } }),
         h('span', {}, h('strong', {}, title), h('span', { class: 'muted' }, text)));
-    panel.replaceChildren(
+    panel.replaceChildren(...[
       h('h2', {}, `${app.name} ${app.version}`),
+      app.own && h('p', {}, ['This is your own installer, and we haven’t tested it.', app.note ?? 'Try it on a test PC first.'].join(' ')),
       h('fieldset', {},
         h('legend', {}, 'Which PCs get it'),
-        who(false, `Only PCs that already have ${app.name}`, 'Patches old versions. Nobody gets a new app.'),
-        who(true, 'Every PC you assign', `Installs ${app.name} where it’s missing too.`)),
+        app.finds_older && who(false, `Only PCs that already have ${app.name}`, 'Patches old versions. Nobody gets a new app.'),
+        who(true, 'Every PC you assign', app.finds_older
+          ? `Installs ${app.name} where it’s missing too.`
+          : 'This installer doesn’t say how to find older versions, so there is no other choice.')),
+      app.own && h('div', { class: 'field' },
+        h('label', { for: 'settings' }, 'Extra installer settings (optional)'),
+        h('input', {
+          id: 'settings', type: 'text', class: 'mono', value: mine.settings, spellcheck: 'false', autocomplete: 'off',
+          'aria-describedby': 'settings-help',
+          oninput: (event) => { mine.settings = event.target.value; changed(); },
+        }),
+        h('p', { class: 'muted', id: 'settings-help' }, 'Such as LICENSEKEY=123. Your vendor’s guide lists them. Anyone who can open the package can read them.')),
+      problem,
       app.options.length > 0 && h('fieldset', {},
         h('legend', {}, 'Options'),
         app.options.map((option) => optionRow(app, option, mine, changed))),
-      h('div', { class: 'stack' }, h('h3', {}, 'What will run on each PC'), code));
+      h('div', { class: 'stack' }, h('h3', {}, 'What will run on each PC'), code),
+    ].filter(Boolean));
     changed();
   }
 
@@ -313,7 +365,7 @@ function optionRow(app, option, mine, changed) {
 
 function filesFor(target, app) {
   const name = app.package_name;
-  const report = ['report.html', 'What was tested, for your change request.'];
+  const report = ['report.html', app.own ? 'What’s in the package, for your change request.' : 'What was tested, for your change request.'];
   return {
     intune: [[`${name}.intunewin`, 'The file you upload to Intune.'], ['intune-settings.txt', 'Name, commands, detection rule and requirement rule.'], report],
     sccm: [['Source', 'The folder to copy to your file share.'], ['Create-Application.ps1', 'Creates the application and its detection rule in SCCM. Read it before you run it.'], report],
@@ -407,6 +459,10 @@ function cells(id) {
   const state = run.progress[id];
   const waiting = () => h('span', { class: 'muted' }, 'Waiting');
   const none = () => h('span', { class: 'muted' }, 'Not made');
+  const { own } = byId(id);
+  const genuine = own
+    ? () => [good('Your file'), h('span', { class: 'muted' }, 'Not tested by us')]
+    : () => [good('Downloaded'), good('Checked')];
   const help = () => link('See what to do', () => show('blocked', id), { 'aria-label': `See what to do about ${byId(id).name}` });
   switch (state.stage) {
     case 'downloading': {
@@ -417,10 +473,10 @@ function cells(id) {
         waiting(), waiting(),
       ];
     }
-    case 'checked': return [good('Downloaded'), good('Checked'), 'Making'];
-    case 'ready': return [good('Downloaded'), good('Checked'), good('Ready')];
+    case 'checked': return [...genuine(), 'Making'];
+    case 'ready': return [...genuine(), good('Ready')];
     case 'blocked': return [bad(state.request ? 'Looks blocked' : 'Failed'), none(), help()];
-    case 'failed': return [good('Downloaded'), good('Checked'), h('span', {}, bad('Couldn’t be saved'), h('br'), help())];
+    case 'failed': return [...genuine(), h('span', {}, bad('Couldn’t be saved'), h('br'), help())];
     default: return [waiting(), waiting(), waiting()];
   }
 }
@@ -523,7 +579,7 @@ function blocked(id) {
         h('div', { class: 'drop' },
           h('span', {}, 'Drop ', h('span', { class: 'mono' }, app.file_name), ' here'),
           button('Choose file', async () => {
-            const file = await invoke('choose_installer');
+            const file = await invoke('choose_installer', { extensions: ['exe', 'msi'] });
             if (file) useFile(file);
           })),
         result,
@@ -604,7 +660,7 @@ function nextSteps(target) {
 // ---- Check my network
 
 function network() {
-  const chosen = picked.size ? pickedApps() : apps;
+  const chosen = (picked.size ? pickedApps() : apps).filter((app) => !app.own);
   const results = h('div', { class: 'stack', 'aria-live': 'polite' });
   const again = button('Check again', check);
 

@@ -13,6 +13,7 @@ For every app in catalog/catalog.json, or the ones in -Id:
    runs install.cmd and uninstall.cmd the way Intune does (from a 32-bit
    process) and checks the detection and requirement rules at each step
 5. does the same on a PC without the app, with all of its options on
+6. for an .msi, does it once more as if it were the admin's own installer
 
 This installs software on the machine, so it only runs where
 SILENTWRAP_DISPOSABLE_MACHINE is 1.
@@ -390,6 +391,41 @@ function Test-Install {
     }
 }
 
+function Test-OwnInstaller {
+    # Everything about the app has to come from the .msi itself this time.
+    param($App, [string]$Folder, [string]$Out)
+    Write-Output '  As an own installer:'
+    $file = Join-Path $Folder $App.installer.file_name
+    Invoke-Silentwrap wrap $file --for intune --out (Join-Path $Out 'intune')
+    Invoke-Silentwrap wrap $file --for folder --out (Join-Path $Out 'folder')
+    $settings = Get-Content -LiteralPath (Get-ChildItem -LiteralPath $Out -Recurse -Filter 'intune-settings.txt').FullName
+    $made = (Get-ChildItem -LiteralPath (Join-Path $Out 'folder') -Directory).FullName
+    $keys = @($settings | Select-String -Pattern 'Key path:\s+HKEY_LOCAL_MACHINE\\(.+)$' | ForEach-Object { $_.Matches[0].Groups[1].Value })
+    Assert-True ($keys.Count -eq 2) "it found where to look: $($keys -join ' and ')"
+    $isThere = {
+        param([string]$Key)
+        $root = [Microsoft.Win32.RegistryKey]::OpenBaseKey('LocalMachine', 'Registry64')
+        $found = $root.OpenSubKey($Key)
+        $null -ne $found
+        if ($found) { $found.Dispose() }
+        $root.Dispose()
+    }
+    Assert-True (-not (& $isThere $keys[0]) -and -not (& $isThere $keys[1])) 'neither rule matches a PC without the app'
+    $older = $OlderInstaller[$App.id]
+    if ($older) {
+        Install-Older -App $App -Older $older -Folder $Out
+        Assert-True (-not (& $isThere $keys[0]) -and (& $isThere $keys[1])) 'an older version meets the requirement rule and is not detected as patched'
+    }
+    $exit = Invoke-LikeIntune -Folder $made -Command 'install.cmd'
+    Assert-True ($exit -in 0, 3010) "install.cmd ended with exit code $exit"
+    $after = Get-InstalledVersion $App
+    Assert-True ($after -ge [version](Get-DetectVersion $App)) "version $after is installed"
+    Assert-True ((& $isThere $keys[0]) -and (& $isThere $keys[1])) 'both rules match after installing'
+    $exit = Invoke-LikeIntune -Folder $made -Command 'uninstall.cmd'
+    Assert-True ($exit -in 0, 3010) "uninstall.cmd ended with exit code $exit"
+    Assert-True (-not (& $isThere $keys[0]) -and $null -eq (Get-InstalledVersion $App)) 'the app is gone after uninstalling'
+}
+
 Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
 $microsoftTool = Get-MicrosoftTool
 $catalog = Get-Content -LiteralPath (Join-Path $repository 'catalog/catalog.json') -Raw | ConvertFrom-Json
@@ -481,6 +517,10 @@ foreach ($app in $catalog.apps) {
     # A failing uninstall must not look like success.
     $exit = Invoke-LikeIntune -Folder $folder -Command 'uninstall.cmd'
     Assert-True ($exit -ne 0) "uninstall.cmd fails when there is nothing to uninstall (exit code $exit)"
+
+    if ($app.installer.file_name -like '*.msi') {
+        Test-OwnInstaller -App $app -Folder $folder -Out (Join-Path $out 'own')
+    }
 
     if ($Passed) { Add-Content -LiteralPath $Passed -Value $app.id }
 }

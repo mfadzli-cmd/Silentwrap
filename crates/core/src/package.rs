@@ -6,7 +6,8 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use crate::catalog::{App, AppOption, Check};
+use crate::catalog::{App, AppOption, Check, check_extra_args};
+use crate::download::{DownloadError, Problem};
 use crate::{commands, download, intunewin, report, sccm};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,6 +34,8 @@ pub struct Choices {
     /// The admin's own file for each option that needs one, by the option's id.
     pub files: BTreeMap<String, PathBuf>,
     pub audience: Audience,
+    /// For an admin's own installer: more settings for its command, such as a licence key.
+    pub extra_args: String,
 }
 
 pub const INSTALL: &str = "install.cmd";
@@ -48,8 +51,19 @@ pub fn make(
     out: &Path,
 ) -> io::Result<PathBuf> {
     let options = chosen(app, choices)?;
+    let report = report::html(app, choices, &options);
+    let app = &with_extra_args(app, choices)?;
     let files = own_files(&options, choices)?;
-    download::check_file(app, installer).map_err(io::Error::other)?;
+    match download::check_file(app, installer) {
+        Err(DownloadError {
+            problem: Problem::WrongFile(_),
+            ..
+        }) if app.is_own() => Err(io::Error::other(format!(
+            "{} has changed since you added it. Add it again.",
+            installer.display()
+        ))),
+        result => result.map_err(io::Error::other),
+    }?;
 
     let name = app.package_name();
     let folder = out.join(&name);
@@ -77,20 +91,33 @@ pub fn make(
             )?;
         }
     }
-    fs::write(
-        folder.join("report.html"),
-        report::html(app, choices, &options),
-    )?;
+    fs::write(folder.join("report.html"), report)?;
     Ok(folder)
 }
 
 /// The commands that `make` would write for these choices: install, then uninstall.
 pub fn preview(app: &App, choices: &Choices) -> io::Result<(String, String)> {
     let options = chosen(app, choices)?;
+    let app = &with_extra_args(app, choices)?;
     Ok((
         commands::install_cmd(app, &options),
         commands::uninstall_cmd(app),
     ))
+}
+
+fn with_extra_args(app: &App, choices: &Choices) -> io::Result<App> {
+    let extra = choices.extra_args.trim();
+    let mut app = app.clone();
+    if extra.is_empty() {
+        return Ok(app);
+    }
+    let invalid = |text: String| io::Error::new(io::ErrorKind::InvalidInput, text);
+    if !app.is_own() {
+        return Err(invalid(format!("{} has its own options", app.name)));
+    }
+    check_extra_args(extra).map_err(invalid)?;
+    app.install_args = format!("{} {extra}", app.install_args).trim().to_owned();
+    Ok(app)
 }
 
 fn chosen<'a>(app: &'a App, choices: &Choices) -> io::Result<Vec<&'a AppOption>> {
@@ -102,6 +129,12 @@ fn chosen<'a>(app: &'a App, choices: &Choices) -> io::Result<Vec<&'a AppOption>>
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             format!("{} has no option called '{unknown}'", app.name),
+        ));
+    }
+    if choices.audience == Audience::AlreadyInstalled && !app.finds_older() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "This installer doesn't say how to find older versions of the app, so it can only go to every PC you assign.",
         ));
     }
     Ok(app

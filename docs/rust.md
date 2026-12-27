@@ -28,6 +28,21 @@ cargo run -- check
 | `--everyone` | Also installs the app on PCs that don't have it. |
 | `--no-update` | Uses the app list inside the program, without looking for a newer one. The window takes this too. |
 
+## Your own installer
+
+An app that isn't in the list works too, if its installer is an `.msi` file. Choose **Use my own .msi** in the window, or run:
+
+```text
+cargo run -- wrap "C:\Files\Tool.msi" --for intune
+```
+
+Silentwrap reads the name, the version, and how to install, find and uninstall the app from the file itself. `--settings "LICENSEKEY=123"` adds settings for the installer. `--out` and `--everyone` work as above.
+
+- We haven't tested these apps, and the report says so. Try the package on a test PC first.
+- A PC with a newer version than your file counts as not patched, as with PuTTY and WinZip below.
+- Your settings end up in `install.cmd`, so anyone who can open the package can read them. The report leaves them out.
+- An `.msi` that needs other files next to it can't be used. Nor can an `.exe`, for now.
+
 ## If a download is blocked
 
 `check` tries every address the apps need, without downloading the apps. When `check` or `make` finds one that's blocked, it says how: a name that can't be found, a cut connection, a proxy that wants a password, a refusal, or a certificate this PC doesn't trust. Then it writes the request to send to your security team, with the addresses, the port and the file's SHA-256.

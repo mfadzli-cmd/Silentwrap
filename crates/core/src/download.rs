@@ -167,26 +167,35 @@ pub fn download(
     })
 }
 
+/// The file's SHA-256, in lower-case hex.
+pub(crate) fn sha256(file: &Path) -> io::Result<String> {
+    Ok(hex(read_all(file)?.0))
+}
+
 /// Checks that `file` is exactly the installer in the catalog.
 pub fn check_file(app: &App, file: &Path) -> Result<(), DownloadError> {
-    let disk = |e| DownloadError {
+    let (sha, start) = read_all(file).map_err(|e| DownloadError {
         problem: Problem::Disk(e),
         host: String::new(),
         code: None,
-    };
-    let mut input = File::open(file).map_err(disk)?;
+    })?;
+    check_hash(app, sha, &start, "")
+}
+
+/// The hash of the whole file, and its first bytes.
+fn read_all(file: &Path) -> io::Result<(Sha256, Vec<u8>)> {
+    let mut input = File::open(file)?;
     let mut sha = Sha256::new();
     let mut start = Vec::new();
     let mut buffer = vec![0u8; 64 * 1024];
     loop {
-        let read = input.read(&mut buffer).map_err(disk)?;
+        let read = input.read(&mut buffer)?;
         if read == 0 {
-            break;
+            return Ok((sha, start));
         }
         sha.update(&buffer[..read]);
         keep_start(&mut start, &buffer[..read]);
     }
-    check_hash(app, sha, &start, "")
 }
 
 type Get<'a> = dyn FnMut(&str, &str, &mut Sink) -> Result<Response, Failure> + 'a;
@@ -303,8 +312,12 @@ fn keep_start(start: &mut Vec<u8>, bytes: &[u8]) {
     start.extend(bytes.iter().take(missing));
 }
 
+fn hex(sha: Sha256) -> String {
+    sha.finalize().iter().map(|b| format!("{b:02x}")).collect()
+}
+
 fn check_hash(app: &App, sha: Sha256, start: &[u8], host: &str) -> Result<(), DownloadError> {
-    let actual: String = sha.finalize().iter().map(|b| format!("{b:02x}")).collect();
+    let actual = hex(sha);
     if actual == app.installer.sha256 {
         Ok(())
     } else {

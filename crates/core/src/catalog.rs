@@ -6,6 +6,7 @@
 use std::fmt;
 
 use serde::Deserialize;
+use unicode_normalization::UnicodeNormalization;
 
 const BUILT_IN: &str = include_str!("../../../catalog/catalog.json");
 pub(crate) const SCHEMA: u32 = 1;
@@ -97,6 +98,14 @@ pub enum Detect {
     /// product code shows that it is this one. A PC with a newer version than
     /// the catalog counts as not having this one.
     Msi { folder: String, name: String },
+    /// For an admin's own .msi: the registry key of this version, and the one
+    /// that any version of the app has. Not for the catalog, because a newer
+    /// version than the package counts as not having it, as with `Msi`.
+    #[serde(skip)]
+    Product {
+        key: String,
+        family_key: Option<String>,
+    },
 }
 
 /// Something to look for on a PC. See [`Detect`] for the places.
@@ -225,7 +234,34 @@ impl App {
             Detect::File { folder, name } | Detect::Msi { folder, name } => {
                 Check::FileExists(folder, name)
             }
+            Detect::Product { key, family_key } => {
+                Check::KeyExists(family_key.as_ref().unwrap_or(key).clone())
+            }
         }
+    }
+
+    /// What is gone once the uninstaller has finished.
+    pub fn is_installed(&self) -> Check<'_> {
+        match &self.detect {
+            Detect::Product { key, .. } => Check::KeyExists(key.clone()),
+            _ => self.is_present(),
+        }
+    }
+
+    /// Whether this is the admin's own installer, which Silentwrap hasn't tested.
+    pub fn is_own(&self) -> bool {
+        matches!(self.detect, Detect::Product { .. })
+    }
+
+    /// Whether the PCs that already have some version of the app can be found.
+    pub fn finds_older(&self) -> bool {
+        !matches!(
+            self.detect,
+            Detect::Product {
+                family_key: None,
+                ..
+            }
+        )
     }
 
     /// What shows that this version, or usually a newer one, is installed.
@@ -234,6 +270,7 @@ impl App {
             (Detect::Registry { key, version_value }, _) => {
                 Check::KeyVersion(key.clone(), version_value)
             }
+            (Detect::Product { key, .. }, _) => Check::KeyExists(key.clone()),
             (Detect::Msi { .. }, Uninstall::Msi { msi_product }) => Check::KeyExists(format!(
                 "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{msi_product}"
             )),
@@ -249,10 +286,15 @@ impl App {
     }
 
     fn check(&self) -> Result<(), String> {
+        self.check_package()?;
+        self.check_download()
+    }
+
+    /// Checks everything that ends up in a package.
+    pub(crate) fn check_package(&self) -> Result<(), String> {
         plain("id", &self.id)?;
         plain("name", &self.name)?;
         plain("publisher", &self.publisher)?;
-        plain("tested", &self.tested)?;
         file_name("installer.file_name", &self.installer.file_name)?;
         optional("install_args", &self.install_args)?;
         if self.install_args.is_empty() && !self.is_msi() {
@@ -266,7 +308,7 @@ impl App {
                     .and_then(|p| p.strip_suffix('}'))
                     .unwrap_or_default();
                 if guid.len() != 36 || !guid.chars().all(|c| c.is_ascii_hexdigit() || c == '-') {
-                    return Err("uninstall.msi_product must be a product code in braces".into());
+                    return Err("the product code must be a GUID in braces".into());
                 }
             }
             Uninstall::Program { program, args } => {
@@ -283,6 +325,13 @@ impl App {
             Detect::File { folder, name } | Detect::Msi { folder, name } => {
                 plain("detect.file.folder", folder)?;
                 file_name("detect.file.name", name)?;
+            }
+            Detect::Product { key, family_key } => {
+                plain("detect.key", key)?;
+                optional(
+                    "detect.family_key",
+                    family_key.as_deref().unwrap_or_default(),
+                )?;
             }
         }
         if matches!(self.detect, Detect::Msi { .. })
@@ -318,6 +367,15 @@ impl App {
                 ));
             }
         }
+        let sha = &self.installer.sha256;
+        if sha.len() != 64 || !sha.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+            return Err("installer.sha256 must be 64 lower-case hex digits".into());
+        }
+        Ok(())
+    }
+
+    fn check_download(&self) -> Result<(), String> {
+        plain("tested", &self.tested)?;
         if !self.installer.url.starts_with("https://")
             || self
                 .installer
@@ -328,10 +386,6 @@ impl App {
         }
         if self.installer.hosts.is_empty() {
             return Err("installer.hosts is empty".into());
-        }
-        let sha = &self.installer.sha256;
-        if sha.len() != 64 || !sha.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
-            return Err("installer.sha256 must be 64 lower-case hex digits".into());
         }
         Ok(())
     }
@@ -346,6 +400,40 @@ fn plain(field: &str, text: &str) -> Result<(), String> {
         Some(c) => Err(format!("{field} contains {c:?}, which isn't allowed")),
         None if text.trim().is_empty() => Err(format!("{field} is empty")),
         None => Ok(()),
+    }
+}
+
+/// Someone else's text without the characters that [`plain`] refuses, or
+/// nothing if that leaves no letters or digits.
+pub(crate) fn tidy(text: &str) -> Option<String> {
+    let mut tidy = String::new();
+    for c in text.chars() {
+        match c {
+            '&' => tidy.push_str("and"),
+            '\'' | ' '..='~' if plain("", &format!("x{c}")).is_ok() => tidy.push(c),
+            c if c.is_whitespace() => tidy.push(' '),
+            // "ö" is "o" and a mark of its own.
+            c => tidy.extend(std::iter::once(c).nfd().filter(char::is_ascii_alphanumeric)),
+        }
+    }
+    let words: Vec<_> = tidy.split_whitespace().collect();
+    let tidy = words.join(" ");
+    tidy.contains(|c: char| c.is_ascii_alphanumeric())
+        .then_some(tidy)
+}
+
+/// The settings that an admin adds to the installer's command. Quotes are fine
+/// here, as in KEY="two words", because they are only in the command.
+pub(crate) fn check_extra_args(args: &str) -> Result<(), String> {
+    if !args.matches('"').count().is_multiple_of(2) {
+        return Err("The extra settings have a quote that isn't closed.".into());
+    }
+    match optional("", &args.replace('"', "'")) {
+        Ok(()) => Ok(()),
+        Err(_) => Err(
+            "The extra settings can't have line breaks, special letters or any of % & | < > ^ ! ` $."
+                .into(),
+        ),
     }
 }
 
