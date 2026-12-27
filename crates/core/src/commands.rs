@@ -77,12 +77,27 @@ pub fn uninstall_cmd(app: &App) -> String {
         Uninstall::Msi { msi_product } => format!("msiexec /x {msi_product} /qn /norestart"),
         Uninstall::Program { program, args } => format!("\"{program}\" {args}"),
     };
+    // Inno Setup deletes its uninstaller last. If the app is installed again
+    // before that, the new uninstaller is the one that goes.
+    let (when_gone, finish) = match &app.uninstall {
+        Uninstall::Msi { .. } => ("exit /b %code%", String::new()),
+        Uninstall::Program { program, .. } => (
+            "goto gone",
+            format!(
+                ":gone
+rem Give the uninstaller up to 10 seconds to delete itself.
+for /l %%i in (1,1,5) do if exist \"{program}\" ping -n 3 127.0.0.1 >nul
+exit /b %code%
+"
+            ),
+        ),
+    };
     let gone = match app.is_installed() {
         Check::KeyExists(key) | Check::KeyVersion(key, _) => {
-            format!("reg query \"HKLM\\{key}\" /reg:64 >nul 2>&1 || exit /b %code%")
+            format!("reg query \"HKLM\\{key}\" /reg:64 >nul 2>&1 || {when_gone}")
         }
         Check::FileExists(folder, name) | Check::FileVersion(folder, name) => {
-            format!("if not exist \"%ProgramW6432%\\{folder}\\{name}\" exit /b %code%")
+            format!("if not exist \"%ProgramW6432%\\{folder}\\{name}\" {when_gone}")
         }
     };
     crlf(&format!(
@@ -98,7 +113,7 @@ for /l %%i in (1,1,60) do (
 )
 echo {name} is still installed.
 exit /b 1
-",
+{finish}",
         name = app.name,
     ))
 }
