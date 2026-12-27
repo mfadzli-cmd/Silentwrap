@@ -374,6 +374,18 @@ function Get-SharedShortcut {
     Get-ChildItem -LiteralPath "$env:PUBLIC\Desktop" -Filter '*.lnk' | Select-Object -ExpandProperty Name
 }
 
+function Wait-GoogleUpdater {
+    # After Chrome is uninstalled, Google's updater removes itself in the
+    # background. Installing Chrome again before it's done fails with 1603.
+    $start = Get-Date
+    while (Get-Process -Name 'updater' -ErrorAction Ignore | Where-Object { "$($_.Path)" -like '*\Google\*' }) {
+        if (((Get-Date) - $start).TotalMinutes -gt 10) { throw "Google's updater is still running after 10 minutes" }
+        Start-Sleep -Seconds 2
+    }
+    $seconds = [int]((Get-Date) - $start).TotalSeconds
+    if ($seconds) { Write-Output "      waited $seconds seconds for Google's updater" }
+}
+
 function Test-Install {
     # Installs, detects and uninstalls the package in $Folder.
     param($App, [string]$Folder, [switch]$WithOptions)
@@ -394,6 +406,7 @@ function Test-Install {
     $exit = Invoke-LikeIntune -Folder $Folder -Command 'uninstall.cmd'
     Assert-Success $exit 'uninstall.cmd'
     Assert-True ($null -eq (Get-InstalledVersion $App)) 'the app is gone after uninstalling'
+    Wait-GoogleUpdater
 
     # The app's own shortcuts are the ones that went away with it.
     $left = @(Get-SharedShortcut)
@@ -439,6 +452,7 @@ function Test-OwnInstaller {
     $exit = Invoke-LikeIntune -Folder $made -Command 'uninstall.cmd'
     Assert-Success $exit 'uninstall.cmd'
     Assert-True (-not (& $isThere $keys[0]) -and $null -eq (Get-InstalledVersion $App)) 'the app is gone after uninstalling'
+    Wait-GoogleUpdater
 }
 
 # Windows Installer writes a log of everything it does to the temporary folder.
@@ -541,7 +555,6 @@ foreach ($app in $catalog.apps) {
     if ($app.installer.file_name -like '*.msi') {
         $times = if ($app.id -eq 'chrome') { 12 } else { 1 }
         foreach ($time in 1..$times) {
-            Get-CimInstance Win32_Process | Where-Object { "$($_.ExecutablePath)" -match 'Google' } | ForEach-Object { Write-Output "      running: $($_.CommandLine)" }
             Test-OwnInstaller -App $app -Folder $folder -Out (Join-Path $out "own$time")
         }
     }
