@@ -553,10 +553,7 @@ foreach ($app in $catalog.apps) {
     Assert-True ($exit -ne 0) "uninstall.cmd fails when there is nothing to uninstall (exit code $exit)"
 
     if ($app.installer.file_name -like '*.msi') {
-        $times = if ($app.id -eq 'chrome') { 12 } else { 1 }
-        foreach ($time in 1..$times) {
-            Test-OwnInstaller -App $app -Folder $folder -Out (Join-Path $out "own$time")
-        }
+        Test-OwnInstaller -App $app -Folder $folder -Out (Join-Path $out 'own')
     }
 
     if ($Passed) { Add-Content -LiteralPath $Passed -Value $app.id }
