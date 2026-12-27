@@ -539,7 +539,11 @@ foreach ($app in $catalog.apps) {
     Assert-True ($exit -ne 0) "uninstall.cmd fails when there is nothing to uninstall (exit code $exit)"
 
     if ($app.installer.file_name -like '*.msi') {
-        Test-OwnInstaller -App $app -Folder $folder -Out (Join-Path $out 'own')
+        $times = if ($app.id -eq 'chrome') { 12 } else { 1 }
+        foreach ($time in 1..$times) {
+            Get-CimInstance Win32_Process | Where-Object { "$($_.ExecutablePath)" -match 'Google' } | ForEach-Object { Write-Output "      running: $($_.CommandLine)" }
+            Test-OwnInstaller -App $app -Folder $folder -Out (Join-Path $out "own$time")
+        }
     }
 
     if ($Passed) { Add-Content -LiteralPath $Passed -Value $app.id }
