@@ -6,9 +6,10 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand, ValueEnum};
 use silentwrap_core::catalog::{App, Catalog};
+use silentwrap_core::exe::Switches;
 use silentwrap_core::own::{self, Own};
 use silentwrap_core::package::{self, Audience, Choices, Target};
-use silentwrap_core::{download, intunewin, network, updates};
+use silentwrap_core::{download, exe, intunewin, network, updates};
 
 /// Patch the apps Windows Update doesn't, with Intune, SCCM or any other tool.
 #[derive(Parser)]
@@ -46,10 +47,19 @@ enum Command {
         #[arg(long)]
         everyone: bool,
     },
-    /// Make a package from your own .msi, for an app that isn't in the list
+    /// Make a package from your own .msi or .exe, for an app that isn't in the list
     Wrap {
-        /// The .msi file
+        /// The installer
         file: PathBuf,
+        /// For an .exe: the app that it installed on this PC, by a part of its name
+        #[arg(long, value_name = "NAME")]
+        installed: Option<String>,
+        /// For an .exe: the switches that make it silent, if Silentwrap doesn't know them
+        #[arg(long, default_value = "", allow_hyphen_values = true)]
+        switches: String,
+        /// For an .exe: the same for its uninstaller, if Windows doesn't know them either
+        #[arg(long, default_value = "", allow_hyphen_values = true)]
+        uninstall_switches: String,
         /// Where you deploy
         #[arg(long = "for", value_enum)]
         target: To,
@@ -156,12 +166,22 @@ fn run(command: Command, no_update: bool) -> Result<(), Box<dyn std::error::Erro
         }
         Command::Wrap {
             file,
+            installed,
+            switches,
+            uninstall_switches,
             target,
             out,
             everyone,
             settings,
         } => {
-            let Own { app, file, note } = own::read(&file)?;
+            let switches = Switches {
+                install: switches,
+                uninstall: uninstall_switches,
+            };
+            let Own { app, file, note } = match is_exe(&file) {
+                true => read_exe(&file, installed.as_deref(), &switches)?,
+                false => own::read(&file)?,
+            };
             let choices = Choices {
                 audience: audience(everyone),
                 extra_args: settings,
@@ -181,6 +201,36 @@ fn run(command: Command, no_update: bool) -> Result<(), Box<dyn std::error::Erro
         }
     }
     Ok(())
+}
+
+fn is_exe(file: &Path) -> bool {
+    file.extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("exe"))
+}
+
+fn read_exe(file: &Path, name: Option<&str>, switches: &Switches) -> Result<Own, String> {
+    let exe = exe::open(file)?;
+    let name = name.ok_or("An .exe doesn't say how to find or uninstall its app. Install it on this PC, then name the app: --installed \"Its name\"")?;
+    let apps = exe::installed(&exe);
+    let wanted = name.to_lowercase();
+    let found: Vec<_> = apps
+        .iter()
+        .filter(|app| app.name.to_lowercase().contains(&wanted))
+        .collect();
+    let exact = found.iter().find(|app| app.name.to_lowercase() == wanted);
+    match (exact, &found[..]) {
+        (Some(app), _) | (None, [app]) => exe::read(&exe, app, switches),
+        (None, []) => Err(format!(
+            "No app on this PC has '{name}' in its name. It has to be installed for everyone, not for one account."
+        )),
+        (None, several) => {
+            let names: Vec<_> = several.iter().map(|app| app.name.as_str()).collect();
+            Err(format!(
+                "Which one is it? Use the whole name:\n  {}",
+                names.join("\n  ")
+            ))
+        }
+    }
 }
 
 fn audience(everyone: bool) -> Audience {

@@ -92,8 +92,8 @@ const formatDay = (day) =>
 
 // ---- Moving between pages
 
-const VIEWS = { pick, options, export: exportTo, making, blocked, done, network };
-const STEP = { pick: 'pick', options: 'options', export: 'export', making: 'export', blocked: 'export', done: 'export', network: 'network' };
+const VIEWS = { pick, installed, options, export: exportTo, making, blocked, done, network };
+const STEP = { pick: 'pick', installed: 'pick', options: 'options', export: 'export', making: 'export', blocked: 'export', done: 'export', network: 'network' };
 
 function show(name, ...args) {
   if (!run) useNewerList();
@@ -191,7 +191,7 @@ function pick() {
   const found = table(['App', 'Newest version', 'Tested', 'Options'], rows, { class: 'pick' });
   const none = h('section', { class: 'panel pad', hidden: true },
     h('h2', {}, 'We don’t support that app yet'),
-    h('p', {}, 'Request it and we’ll look at adding it, or use your own .msi file.'));
+    h('p', {}, 'Request it and we’ll look at adding it, or use your own .msi or .exe file.'));
   const search = h('input', {
     id: 'search',
     type: 'search',
@@ -212,13 +212,12 @@ function pick() {
   onDrop = async (file) => {
     problem.replaceChildren('Reading the file…');
     try {
-      const id = await invoke('add_own', { file });
-      newer = await invoke('apps');
-      useNewerList();
-      picked.add(id);
-      if (view !== 'pick') return;
-      show('pick');
-      say(`${byId(id).name} ${byId(id).version} added`);
+      if (/\.exe$/i.test(file)) {
+        const info = await invoke('open_exe', { file });
+        if (view === 'pick') show('installed', file, info);
+      } else {
+        await addOwn(file, null);
+      }
     } catch (error) {
       problem.replaceChildren(bad(String(error)));
     }
@@ -236,14 +235,96 @@ function pick() {
     none,
     h('div', { class: 'stack' },
       h('div', { class: 'row' },
-        button('Use my own .msi', async () => {
-          const file = await invoke('choose_installer', { extensions: ['msi'] });
+        button('Use my own installer', async () => {
+          const file = await invoke('choose_installer', { extensions: ['msi', 'exe'] });
           if (file) onDrop?.(file);
         }),
         link('Request an app', () => invoke('request_an_app'))),
-      h('p', { class: 'muted' }, 'You can also drop your .msi file here.'),
+      h('p', { class: 'muted' }, 'You can also drop your .msi or .exe file here.'),
       problem,
       listNote),
+  ];
+}
+
+/** Adds the admin's own installer and picks it. An .exe comes with the app it installed here. */
+async function addOwn(file, app) {
+  const from = view;
+  const id = await invoke('add_own', { file, picked: app });
+  newer = await invoke('apps');
+  useNewerList();
+  picked.add(id);
+  if (view !== from) return;
+  show('pick');
+  say(`${byId(id).name} ${byId(id).version} added`);
+}
+
+// ---- 1b. Say which app an .exe installs
+
+function installed(file, info) {
+  const problem = h('p', { role: 'alert' });
+  let key = '';
+  const field = (id, label, help) => {
+    const input = h('input', {
+      id, type: 'text', class: 'mono switches', spellcheck: 'false', autocomplete: 'off',
+      'aria-describedby': `${id}-help`, oninput: () => update(),
+    });
+    return { input, row: h('div', { class: 'field' }, h('label', { for: id }, label), input, h('p', { class: 'muted', id: `${id}-help` }, help)) };
+  };
+  const silent = field('switches', 'Silent switches',
+    'We don’t recognise this installer. Your vendor’s guide says how to run it silently, such as /S or /quiet.');
+  const gone = field('uninstall-switches', 'Uninstall switches (optional)',
+    'Only needed if Windows doesn’t know a silent way to uninstall the app. We’ll tell you.');
+  const add = button('Use this app', async () => {
+    add.disabled = true;
+    problem.replaceChildren('Reading the file…');
+    try {
+      await addOwn(file, { key, switches: { install: silent.input.value, uninstall: gone.input.value } });
+    } catch (error) {
+      problem.replaceChildren(bad(String(error)));
+      update();
+    }
+  }, 'primary');
+  const update = () => { add.disabled = !key || (!info.recognised && !silent.input.value.trim()); };
+
+  const list = h('div', { class: 'stack' });
+  function fill(apps) {
+    key = '';
+    update();
+    const rows = apps.map((app) =>
+      h('tr', {},
+        h('th', { scope: 'row' }, h('label', {},
+          h('input', { type: 'radio', name: 'installed', onchange: () => { key = app.key; update(); } }), app.name)),
+        h('td', { class: 'mono' }, app.version),
+        h('td', { class: 'muted' }, app.publisher)));
+    list.replaceChildren(apps.length
+      ? table(['App on this PC', 'Version', 'Publisher'], rows, { class: 'pick' })
+      : h('p', {}, 'No apps are installed for everyone on this PC.'));
+  }
+  const again = button('Look again', async () => {
+    again.disabled = true;
+    try {
+      const { installed: apps } = await invoke('open_exe', { file });
+      fill(apps);
+      say(`${count(apps.length, 'app')} found`);
+      problem.replaceChildren();
+    } catch (error) {
+      problem.replaceChildren(bad(String(error)));
+    }
+    again.disabled = false;
+  });
+
+  fill(info.installed);
+  footer.append(button('Back', () => show('pick')), add);
+  return [
+    heading('Which app does it install?',
+      `${file.split(/[\\/]/).pop()} doesn’t say how to find or uninstall its app, but Windows knows once the app is installed.`),
+    h('ol', {},
+      h('li', {}, 'Run the installer on this PC, for all users. Do this even if an older version is here.'),
+      h('li', {}, 'Choose Look again, then pick the app below.')),
+    h('div', { class: 'row' }, again),
+    ...(info.recognised ? [] : [silent.row, gone.row]),
+    problem,
+    list,
   ];
 }
 

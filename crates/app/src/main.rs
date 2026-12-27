@@ -13,6 +13,7 @@ use std::thread;
 use serde::{Deserialize, Serialize};
 use silentwrap_core::catalog::{App, Catalog};
 use silentwrap_core::download::{self, DownloadError, Problem};
+use silentwrap_core::exe::{self, Installed, Switches};
 use silentwrap_core::own::{self, Own};
 use silentwrap_core::package::{self, Audience, Choices, Target};
 use silentwrap_core::{network, updates};
@@ -85,7 +86,7 @@ struct AppInfo {
     own: bool,
     /// Whether it can go to only the PCs that already have the app.
     finds_older: bool,
-    note: Option<&'static str>,
+    note: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -236,7 +237,7 @@ fn apps(state: State<Silentwrap>) -> AppList {
         note,
     };
     let (own, catalog) = (state.own(), state.catalog());
-    let own = own.iter().map(|own| info(&own.app, own.note));
+    let own = own.iter().map(|own| info(&own.app, own.note.clone()));
     AppList {
         apps: own
             .chain(catalog.apps.iter().map(|app| info(app, None)))
@@ -245,10 +246,52 @@ fn apps(state: State<Silentwrap>) -> AppList {
     }
 }
 
+/// What the page needs to ask about an .exe.
+#[derive(Serialize)]
+struct ExeInfo {
+    /// Whether its silent switches are known.
+    recognised: bool,
+    /// The apps on this PC, the likely ones first.
+    installed: Vec<Installed>,
+}
+
+#[tauri::command(async)]
+fn open_exe(file: PathBuf) -> Result<ExeInfo, String> {
+    let exe = exe::open(&file)?;
+    Ok(ExeInfo {
+        recognised: exe.kind.switches().is_some(),
+        installed: exe::installed(&exe),
+    })
+}
+
+/// The app that an .exe installed on this PC.
+#[derive(Deserialize)]
+struct Picked {
+    key: String,
+    /// Empty for the ones that Silentwrap knows.
+    switches: Switches,
+}
+
 /// Adds the admin's own installer to the list, and returns its id.
 #[tauri::command(async)]
-fn add_own(state: State<Silentwrap>, file: PathBuf) -> Result<String, String> {
-    let new = own::read(&file)?;
+fn add_own(
+    state: State<Silentwrap>,
+    file: PathBuf,
+    picked: Option<Picked>,
+) -> Result<String, String> {
+    let new = match picked {
+        None => own::read(&file)?,
+        Some(Picked { key, switches }) => {
+            let exe = exe::open(&file)?;
+            let installed = exe::installed(&exe);
+            let app = installed.iter().find(|app| app.key == key);
+            exe::read(
+                &exe,
+                app.ok_or("That app isn't on this PC any more.")?,
+                &switches,
+            )?
+        }
+    };
     let id = new.app.id.clone();
     let mut own = state.own.write().unwrap_or_else(PoisonError::into_inner);
     own.retain(|other| other.app.id != id);
@@ -552,6 +595,7 @@ fn main() {
             apps,
             update_apps,
             add_own,
+            open_exe,
             preview,
             intune_values,
             make,

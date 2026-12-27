@@ -27,6 +27,7 @@ zip = { version = "9.10.1", default-features = false, features = ["deflate-flate
 ureq = { version = "3.6.0", features = ["platform-verifier"] }
 
 [target."cfg(windows)".dependencies]
+windows-registry = "0.101.0"
 windows-sys = { version = "0.101.0", features = ["Win32_Networking_WinHttp", "Win32_Foundation"] }
 
 [dev-dependencies]

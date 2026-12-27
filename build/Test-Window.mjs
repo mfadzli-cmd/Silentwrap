@@ -169,7 +169,7 @@ try {
   const drop = (path) => page.evaluate(
     (path) => window.__TAURI__.event.emit('tauri://drag-drop', { paths: [path], position: { x: 1, y: 1 } }), path);
   await drop(wrong);
-  await page.getByText('only use your own .msi files').waitFor();
+  await page.getByText('look like a working .exe').waitFor();
   await drop(own);
   await page.getByText('Not tested by us').waitFor();
   await picture('own');
@@ -185,6 +185,45 @@ try {
   const made = readdirSync(packages).filter((name) => name.startsWith('PuTTY'));
   assert(existsSync(join(packages, made[0], 'My own.msi')), `The packages are ${made}`);
   step('an .msi of your own becomes a package');
+
+  // These two say in the file which switches they take. The app tests have the other kinds.
+  const releases = 'https://github.com';
+  for (const [name, url, switches] of [
+    ['WinMerge', `${releases}/WinMerge/winmerge/releases/download/v2.16.60.2/WinMerge-2.16.60.2-x64-Setup.exe`, ['/VERYSILENT', '/NORESTART']],
+    ['WiX', `${releases}/wixtoolset/wix/releases/download/v7.0.1/WixAdditionalTools.exe`, ['/quiet', '/norestart']],
+  ]) {
+    await click('Patch more apps');
+    const setup = join(work, `${name} setup.exe`);
+    const file = await fetch(url);
+    assert(file.ok, `${name}'s download answered ${file.status}`);
+    writeFileSync(setup, Buffer.from(await file.arrayBuffer()));
+    await drop(setup);
+    await title('Which app does it install?');
+    assert.equal(await page.getByLabel('Silent switches').count(), 0, `${name}'s installer isn't recognised`);
+    execFileSync(setup, switches, { timeout: 300_000 });
+    await click('Look again');
+    await page.getByRole('radio', { name: new RegExp(`^${name}`) }).first().check();
+    await picture(`exe-${name}`);
+    await click('Use this app');
+    await title(/Patch the apps/);
+    await click('Set options');
+    await page.getByLabel('Install command file').filter({ hasText: 'setup.exe' }).waitFor();
+    await picture(`exe-${name}-options`);
+    await page.getByRole('radio', { name: 'Every PC' }).check();
+    await click('Choose where to export');
+    await page.getByText('Something else').click();
+    await click('Make 1 package');
+    await title('Your package is ready');
+    const one = readdirSync(packages).filter((folder) => folder.startsWith(name));
+    assert.equal(one.length, 1, `The packages are ${one}`);
+    const cwd = join(packages, one[0]);
+    // Intune starts the commands from a 32-bit process.
+    const run = (command) => execFileSync(join(process.env.windir, 'SysWOW64', 'cmd.exe'), ['/c', command], { cwd, timeout: 300_000, stdio: 'inherit' });
+    run('uninstall.cmd');
+    run('install.cmd');
+    run('uninstall.cmd');
+    step(`${name}'s .exe becomes a package that installs and uninstalls it`);
+  }
 
   assert.deepEqual(problems, []);
   console.log('The window works.');
