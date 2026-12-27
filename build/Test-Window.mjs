@@ -219,9 +219,22 @@ try {
     const cwd = join(packages, one[0]);
     // Intune starts the commands from a 32-bit process.
     const run = (command) => execFileSync(join(process.env.windir, 'SysWOW64', 'cmd.exe'), ['/c', command], { cwd, timeout: 300_000, stdio: 'inherit' });
-    run('uninstall.cmd');
-    run('install.cmd');
-    run('uninstall.cmd');
+    // TEMPORARY: what is there after each step.
+    const look = (when) => {
+      console.log(`--- ${name} ${when} ${new Date().toISOString()}`);
+      if (name === 'WiX') execFileSync('pwsh', ['-NoProfile', '-Command', `Get-Content '${cwd}\\uninstall.cmd' | Select-String exe; Get-ChildItem 'C:\\ProgramData\\Package Cache' -Recurse -Filter *setup* | % FullName; Get-ItemProperty HKLM:\\SOFTWARE\\*\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*, HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\* | ? DisplayName -like 'WiX*' | fl PSPath, DisplayName, BundleCachePath, UninstallString; Get-Process | ? Path -like '*setup*' | ft Path, StartTime`], { stdio: 'inherit' });
+    };
+    try {
+      look('start');
+      run('uninstall.cmd');
+      look('uninstalled');
+      run('install.cmd');
+      look('installed');
+      run('uninstall.cmd');
+    } catch (error) {
+      execFileSync('pwsh', ['-NoProfile', '-Command', "Get-ChildItem $env:TEMP -Filter *.log | Sort-Object LastWriteTime | Select-Object -Last 8 | % { \"=== $($_.Name)\"; Get-Content $_.FullName -Tail 90 }"], { stdio: 'inherit' });
+      throw error;
+    }
     step(`${name}'s .exe becomes a package that installs and uninstalls it`);
   }
 
