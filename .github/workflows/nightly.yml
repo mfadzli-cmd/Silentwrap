@@ -55,6 +55,18 @@ jobs:
       - name: Build Silentwrap with them
         run: cargo build --release --locked
 
+      - name: Download the published list, like every Silentwrap does
+        run: |
+          # GitHub's file server is sometimes busy for a moment.
+          foreach ($try in 1..5) {
+              $output = ./target/release/silentwrap.exe list 2>&1 | Out-String
+              if ($LASTEXITCODE -eq 0 -and $output -notmatch "couldn't be downloaded") { break }
+              if ($try -eq 5) { throw "The published list didn't work: $output" }
+              Start-Sleep -Seconds 30
+          }
+          $output
+          Get-Content "$env:LOCALAPPDATA/Silentwrap/catalog.txt" -TotalCount 4
+
       - name: Keep the program for the app tests
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

@@ -71,7 +71,7 @@ function Get-WingetInstaller {
     param([string]$PackageId, [string]$Version)
     $uri = "https://raw.githubusercontent.com/$winget/master/$(Get-WingetFolder $PackageId)/$Version/$PackageId.installer.yaml"
     $url = $null
-    foreach ($line in (Invoke-RestMethod -Uri $uri -UserAgent $agent) -split '\r?\n') {
+    foreach ($line in (Invoke-RestMethod -Uri $uri -UserAgent $agent -MaximumRetryCount 4 -RetryIntervalSec 15) -split '\r?\n') {
         if ($line -match '^[\s-]*InstallerUrl:\s*(\S+)') { $url = $Matches[1].Trim('"', "'") }
         elseif ($url -and $line -match '^[\s-]*InstallerSha256:\s*([0-9A-Fa-f]{64})') {
             [pscustomobject]@{ Url = $url; Sha256 = $Matches[1].ToLowerInvariant() }
@@ -117,7 +117,7 @@ function Find-Update {
     try {
         # A mirror can cut a download short, so try more than once.
         foreach ($try in 1..3) {
-            Invoke-WebRequest -Uri $url -OutFile $file -UseBasicParsing -UserAgent $agent
+            Invoke-WebRequest -Uri $url -OutFile $file -UseBasicParsing -UserAgent $agent -MaximumRetryCount 4 -RetryIntervalSec 15
             $hash = (Get-FileHash -LiteralPath $file).Hash.ToLowerInvariant()
             if ($hash -eq $installer.Sha256) { break }
         }
