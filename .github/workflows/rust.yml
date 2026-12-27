@@ -55,6 +55,9 @@ jobs:
       - name: Check for mistakes
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
+      - name: Check the PowerShell scripts
+        run: ./build/Invoke-Analyzer.ps1
+
       - name: Run unit tests
         run: cargo test --locked
 
@@ -118,13 +121,6 @@ jobs:
 
       - name: Click through the window
         run: node build/Test-Window.mjs target/release/silentwrap-app.exe screenshots
-
-      - name: Print the screenshots (temporary)
-        run: |
-          foreach ($name in 'pick', 'pick-dark', 'options', 'export', 'blocked', 'ready', 'exe-WinMerge') {
-            $text = [Convert]::ToBase64String([IO.File]::ReadAllBytes("screenshots/$name.png"))
-            for ($i = 0; $i -lt $text.Length; $i += 8000) { "PNG $name " + $text.Substring($i, [Math]::Min(8000, $text.Length - $i)) }
-          }
 
       - name: Keep the screenshots
         if: always()

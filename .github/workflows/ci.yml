@@ -8,15 +8,31 @@ on:
       - 'Cargo.*'
       - 'catalog/**'
       - 'crates/**'
+      - '.cargo/**'
+      - 'build/*Rust*'
+      - 'build/Test-Window.mjs'
+      - 'docs/guide.md'
+      - 'docs/images/guide-*'
       - 'docs/rust.md'
+      - '.github/workflows/nightly.yml'
+      - '.github/workflows/publish-catalog.yml'
       - '.github/workflows/rust.yml'
+      - '.github/workflows/test-apps.yml'
   pull_request:
     paths-ignore:
       - 'Cargo.*'
       - 'catalog/**'
       - 'crates/**'
+      - '.cargo/**'
+      - 'build/*Rust*'
+      - 'build/Test-Window.mjs'
+      - 'docs/guide.md'
+      - 'docs/images/guide-*'
       - 'docs/rust.md'
+      - '.github/workflows/nightly.yml'
+      - '.github/workflows/publish-catalog.yml'
       - '.github/workflows/rust.yml'
+      - '.github/workflows/test-apps.yml'
   workflow_dispatch:
 
 permissions:
