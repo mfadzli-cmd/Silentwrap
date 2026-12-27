@@ -17,6 +17,7 @@ BeforeAll {
 
     $previousHome = $env:SILENTWRAP_HOME
     $env:SILENTWRAP_HOME = Join-Path $script:TestInstallerCache 'silentwrap-home'
+    & (Join-Path $PSScriptRoot '../../build/Save-IntuneTool.ps1') -SilentwrapHome $env:SILENTWRAP_HOME
     $output = $env:SILENTWRAP_E2E_OUTPUT
     if (-not $output) {
         $output = Join-Path ([System.IO.Path]::GetTempPath()) 'silentwrap-e2e'

@@ -167,6 +167,7 @@ function Assert-That([bool]$Condition, [string]$Message) {
 $packages = Join-Path $OutputPath 'packages'
 $env:SILENTWRAP_HOME = Join-Path $OutputPath 'home'
 New-Item -ItemType Directory -Path $env:SILENTWRAP_HOME, $packages -Force | Out-Null
+& (Join-Path $PSScriptRoot 'Save-IntuneTool.ps1') -SilentwrapHome $env:SILENTWRAP_HOME
 [System.IO.File]::WriteAllText((Join-Path $env:SILENTWRAP_HOME 'settings.json'), (@{ OutputPath = $packages; TestHost = 'Local' } | ConvertTo-Json))
 
 $started = Get-Date
