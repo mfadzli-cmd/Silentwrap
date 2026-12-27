@@ -6,6 +6,7 @@
 pub mod catalog;
 pub mod commands;
 pub mod download;
+pub mod exe;
 mod http;
 pub mod intunewin;
 pub mod network;

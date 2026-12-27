@@ -30,7 +30,7 @@ cargo run -- check
 
 ## Your own installer
 
-An app that isn't in the list works too, if its installer is an `.msi` file. Choose **Use my own .msi** in the window, or run:
+An app that isn't in the list works too, if you have its `.msi` or `.exe` installer. Choose **Use my own installer** in the window, or run:
 
 ```text
 cargo run -- wrap "C:\Files\Tool.msi" --for intune
@@ -41,7 +41,17 @@ Silentwrap reads the name, the version, and how to install, find and uninstall t
 - We haven't tested these apps, and the report says so. Try the package on a test PC first.
 - A PC with a newer version than your file counts as not patched, as with PuTTY and WinZip below.
 - Your settings end up in `install.cmd`, so anyone who can open the package can read them. The report leaves them out.
-- An `.msi` that needs other files next to it can't be used. Nor can an `.exe`, for now.
+- An `.msi` that needs other files next to it can't be used.
+
+An `.exe` doesn't say how to find or uninstall its app, but Windows knows once the app is installed. So install it on the PC with Silentwrap first, for all users, then pick the app in the window or name it:
+
+```text
+cargo run -- wrap "C:\Files\Setup.exe" --for intune --installed "Tool"
+```
+
+- Install the same version that the `.exe` holds. Silentwrap says so if the versions don't look the same.
+- It knows the silent switches of installers made with Inno Setup, NSIS and WiX. For others, add them from the vendor's guide with `--switches "/quiet"`, and `--uninstall-switches` if Windows has no silent uninstall command either.
+- Some apps don't leave a mark that stays the same between versions. Those can only go to every PC you assign, so use `--everyone`.
 
 ## If a download is blocked
 

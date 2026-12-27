@@ -1,6 +1,6 @@
 //! Reads an installer that the admin brings, and works out the rest of what
 //! the catalog says about the apps in it. Only for .msi files: they say how to
-//! install, find and uninstall themselves.
+//! install, find and uninstall themselves. For .exe files, see [`crate::exe`].
 
 use std::path::{Path, PathBuf};
 use std::{fs, io};
@@ -18,7 +18,7 @@ pub struct Own {
     pub app: App,
     pub file: PathBuf,
     /// Something the admin should know before using it.
-    pub note: Option<&'static str>,
+    pub note: Option<String>,
 }
 
 /// Works out how to install, find and uninstall the app in `file`.
@@ -26,7 +26,7 @@ pub struct Own {
 pub fn read(file: &Path) -> Result<Own, String> {
     let extension = file.extension().unwrap_or_default().to_ascii_lowercase();
     if extension != "msi" {
-        return Err("Silentwrap can only use your own .msi files for now. Many vendors have one next to their .exe, often under \"enterprise\" or \"for IT\".".into());
+        return Err("Silentwrap can only use your own .msi and .exe files.".into());
     }
     let unreadable = |e: io::Error| format!("{} couldn't be read: {e}", file.display());
     let mut package = Package::open(fs::File::open(file).map_err(unreadable)?)
@@ -86,6 +86,7 @@ pub fn read(file: &Path) -> Result<Own, String> {
                     "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Installer\\UpgradeCodes\\{code}"
                 )
             }),
+            by_version: false,
         },
         uninstall: Uninstall::Msi {
             msi_product: product_code,
@@ -97,7 +98,8 @@ pub fn read(file: &Path) -> Result<Own, String> {
         .map_err(|e| format!("Silentwrap can't use this .msi: {e}"))?;
 
     let note = (!replaces_older(&mut package, &upgrade_code)?).then_some(
-        "This installer doesn't say that it replaces older versions. Try the update on a test PC that has the old version.",
+        "This installer doesn't say that it replaces older versions. Try the update on a test PC that has the old version."
+            .to_owned(),
     );
     Ok(Own {
         app,
@@ -108,7 +110,7 @@ pub fn read(file: &Path) -> Result<Own, String> {
 
 /// "PuTTY" for "PuTTY release 0.85 (64-bit)", because the version is shown next
 /// to the name, and the name should stay the same when the version changes.
-fn short_name(name: &str, version: &str) -> String {
+pub(crate) fn short_name(name: &str, version: &str) -> String {
     let mut words: Vec<_> = name.split(' ').collect();
     if let Some(open) = words.iter().rposition(|word| word.starts_with('('))
         && open > 0
@@ -171,7 +173,7 @@ fn replaces_older(package: &mut Package<fs::File>, upgrade_code: &str) -> Result
 
 /// A GUID the way Windows Installer writes it in its own registry keys: the
 /// first three groups backwards, then each pair of the rest backwards.
-fn packed(guid: &str) -> Option<String> {
+pub(crate) fn packed(guid: &str) -> Option<String> {
     let guid = guid.strip_prefix('{')?.strip_suffix('}')?;
     let groups: Vec<_> = guid.split('-').collect();
     if groups.iter().map(|g| g.len()).ne([8, 4, 4, 4, 12])
@@ -322,7 +324,7 @@ pub(crate) mod tests {
         let file = folder.path().join("a.msi");
         fs::write(&file, "<html>").unwrap();
         assert!(read(&file).unwrap_err().contains("doesn't look like"));
-        assert!(read(Path::new("a.exe")).unwrap_err().contains(".msi files"));
+        assert!(read(Path::new("a.zip")).unwrap_err().contains(".msi and"));
         assert!(
             read(Path::new("no.msi"))
                 .unwrap_err()

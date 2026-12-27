@@ -420,16 +420,31 @@ function Test-Install {
 }
 
 function Test-OwnInstaller {
-    # Everything about the app has to come from the .msi itself this time.
+    # Everything about the app has to come from the installer itself this time,
+    # or for an .exe, from the app that it installed.
     param($App, [string]$Folder, [string]$Out)
     Write-Output '  As an own installer:'
     $file = Join-Path $Folder $App.installer.file_name
-    Invoke-Silentwrap wrap $file --for intune --out (Join-Path $Out 'intune')
-    Invoke-Silentwrap wrap $file --for folder --out (Join-Path $Out 'folder')
+    $isExe = $file -like '*.exe'
+    $more = @()
+    if ($isExe) {
+        Assert-Success (Invoke-LikeIntune -Folder $Folder -Command 'install.cmd') 'install.cmd from the catalog'
+        $name = if ($App.id -eq 'acrobat-reader') { 'Adobe Acrobat' } else { $App.name }
+        $more = '--installed', $name, "--switches=$($App.install_args)"
+        # Neither Firefox nor Windows says how to uninstall Firefox silently.
+        if ($App.id -eq 'firefox') { $more += '--uninstall-switches=/S' }
+    }
+    Invoke-Silentwrap wrap $file --for intune --out (Join-Path $Out 'intune') @more
+    Invoke-Silentwrap wrap $file --for folder --out (Join-Path $Out 'folder') @more
+    if ($isExe) {
+        Assert-Success (Invoke-LikeIntune -Folder $Folder -Command 'uninstall.cmd') 'uninstall.cmd from the catalog'
+    }
     $settings = Get-Content -LiteralPath (Get-ChildItem -LiteralPath $Out -Recurse -Filter 'intune-settings.txt').FullName
     $made = (Get-ChildItem -LiteralPath (Join-Path $Out 'folder') -Directory).FullName
     $keys = @($settings | Select-String -Pattern 'Key path:\s+HKEY_LOCAL_MACHINE\\(.+)$' | ForEach-Object { $_.Matches[0].Groups[1].Value })
     Assert-True ($keys.Count -eq 2) "it found where to look: $($keys -join ' and ')"
+    $wanted = @($settings | Select-String -Pattern '^\s+Value:\s+(\S+)$' | ForEach-Object { $_.Matches[0].Groups[1].Value })
+    Assert-True ($wanted.Count -eq [int]$isExe) "the detection rule asks for $(if ($isExe) { "version $wanted" } else { 'the key only' })"
     $isThere = {
         param([string]$Key)
         $root = [Microsoft.Win32.RegistryKey]::OpenBaseKey('LocalMachine', 'Registry64')
@@ -438,17 +453,22 @@ function Test-OwnInstaller {
         if ($found) { $found.Dispose() }
         $root.Dispose()
     }
-    Assert-True (-not (& $isThere $keys[0]) -and -not (& $isThere $keys[1])) 'neither rule matches a PC without the app'
+    $isPatched = {
+        if (-not (& $isThere $keys[0])) { return $false }
+        if (-not $isExe) { return $true }
+        [version](Get-RegistryValue $keys[0] 'DisplayVersion') -ge [version]$wanted[0]
+    }
+    Assert-True (-not (& $isPatched) -and -not (& $isThere $keys[1])) 'neither rule matches a PC without the app'
     $older = $OlderInstaller[$App.id]
     if ($older) {
         Install-Older -App $App -Older $older -Folder $Out
-        Assert-True (-not (& $isThere $keys[0]) -and (& $isThere $keys[1])) 'an older version meets the requirement rule and is not detected as patched'
+        Assert-True (-not (& $isPatched) -and (& $isThere $keys[1])) 'an older version meets the requirement rule and is not detected as patched'
     }
     $exit = Invoke-LikeIntune -Folder $made -Command 'install.cmd'
     Assert-Success $exit 'install.cmd'
     $after = Get-InstalledVersion $App
     Assert-True ($after -ge [version](Get-DetectVersion $App)) "version $after is installed"
-    Assert-True ((& $isThere $keys[0]) -and (& $isThere $keys[1])) 'both rules match after installing'
+    Assert-True ((& $isPatched) -and (& $isThere $keys[1])) 'both rules match after installing'
     $exit = Invoke-LikeIntune -Folder $made -Command 'uninstall.cmd'
     Assert-Success $exit 'uninstall.cmd'
     Assert-True (-not (& $isThere $keys[0]) -and $null -eq (Get-InstalledVersion $App)) 'the app is gone after uninstalling'
@@ -552,9 +572,7 @@ foreach ($app in $catalog.apps) {
     $exit = Invoke-LikeIntune -Folder $folder -Command 'uninstall.cmd'
     Assert-True ($exit -ne 0) "uninstall.cmd fails when there is nothing to uninstall (exit code $exit)"
 
-    if ($app.installer.file_name -like '*.msi') {
-        Test-OwnInstaller -App $app -Folder $folder -Out (Join-Path $out 'own')
-    }
+    Test-OwnInstaller -App $app -Folder $folder -Out (Join-Path $out 'own')
 
     if ($Passed) { Add-Content -LiteralPath $Passed -Value $app.id }
 }

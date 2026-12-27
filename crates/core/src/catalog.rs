@@ -71,7 +71,7 @@ pub enum Uninstall {
     /// The product code of an .msi, with its braces.
     Msi { msi_product: String },
     Program {
-        /// May start with `%ProgramW6432%`. `%ProgramFiles%` is refused, because
+        /// May start with `%ProgramW6432%`, `%ProgramFiles(x86)%` or `%ProgramData%`. `%ProgramFiles%` is refused, because
         /// Intune runs commands in a 32-bit process, where it means Program Files (x86).
         program: String,
         args: String,
@@ -98,13 +98,16 @@ pub enum Detect {
     /// product code shows that it is this one. A PC with a newer version than
     /// the catalog counts as not having this one.
     Msi { folder: String, name: String },
-    /// For an admin's own .msi: the registry key of this version, and the one
-    /// that any version of the app has. Not for the catalog, because a newer
+    /// For an admin's own installer whose key is new in every version: the registry key of this version, and the one
+    /// that any version of the app has, as an .msi does. Not for the catalog, because a newer
     /// version than the package counts as not having it, as with `Msi`.
     #[serde(skip)]
     Product {
         key: String,
         family_key: Option<String>,
+        /// Also look at the version under `key`. Some .exe installers update
+        /// an app without a new key, as Acrobat Reader's does.
+        by_version: bool,
     },
 }
 
@@ -234,9 +237,9 @@ impl App {
             Detect::File { folder, name } | Detect::Msi { folder, name } => {
                 Check::FileExists(folder, name)
             }
-            Detect::Product { key, family_key } => {
-                Check::KeyExists(family_key.as_ref().unwrap_or(key).clone())
-            }
+            Detect::Product {
+                key, family_key, ..
+            } => Check::KeyExists(family_key.as_ref().unwrap_or(key).clone()),
         }
     }
 
@@ -250,7 +253,7 @@ impl App {
 
     /// Whether this is the admin's own installer, which Silentwrap hasn't tested.
     pub fn is_own(&self) -> bool {
-        matches!(self.detect, Detect::Product { .. })
+        self.tested.is_empty()
     }
 
     /// Whether the PCs that already have some version of the app can be found.
@@ -270,6 +273,14 @@ impl App {
             (Detect::Registry { key, version_value }, _) => {
                 Check::KeyVersion(key.clone(), version_value)
             }
+            (
+                Detect::Product {
+                    key,
+                    by_version: true,
+                    ..
+                },
+                _,
+            ) => Check::KeyVersion(key.clone(), "DisplayVersion"),
             (Detect::Product { key, .. }, _) => Check::KeyExists(key.clone()),
             (Detect::Msi { .. }, Uninstall::Msi { msi_product }) => Check::KeyExists(format!(
                 "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{msi_product}"
@@ -312,7 +323,9 @@ impl App {
                 }
             }
             Uninstall::Program { program, args } => {
-                let rest = program.strip_prefix("%ProgramW6432%").unwrap_or(program);
+                let known = ["%ProgramW6432%", "%ProgramFiles(x86)%", "%ProgramData%"];
+                let rest = known.iter().find_map(|folder| program.strip_prefix(folder));
+                let rest = rest.unwrap_or(program);
                 plain("uninstall.program", rest)?;
                 plain("uninstall.args", args)?;
             }
@@ -326,7 +339,9 @@ impl App {
                 plain("detect.file.folder", folder)?;
                 file_name("detect.file.name", name)?;
             }
-            Detect::Product { key, family_key } => {
+            Detect::Product {
+                key, family_key, ..
+            } => {
                 plain("detect.key", key)?;
                 optional(
                     "detect.family_key",
