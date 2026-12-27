@@ -190,7 +190,8 @@ try {
   const releases = 'https://github.com';
   for (const [name, url, switches] of [
     ['WinMerge', `${releases}/WinMerge/winmerge/releases/download/v2.16.60.2/WinMerge-2.16.60.2-x64-Setup.exe`, ['/VERYSILENT', '/NORESTART']],
-    ['WiX', `${releases}/wixtoolset/wix/releases/download/v7.0.1/WixAdditionalTools.exe`, ['/quiet', '/norestart']],
+    // GitHub's machines have another WiX already.
+    ['WiX Toolset Additional Tools', `${releases}/wixtoolset/wix/releases/download/v7.0.1/WixAdditionalTools.exe`, ['/quiet', '/norestart']],
   ]) {
     await click('Patch more apps');
     const setup = join(work, `${name} setup.exe`);
@@ -208,33 +209,21 @@ try {
     await title(/Patch the apps/);
     await click('Set options');
     await page.getByLabel('Install command file').filter({ hasText: 'setup.exe' }).waitFor();
+    assert.equal(await page.getByText('calls itself version').count(), 0, `${name} looks like another version`);
     await picture(`exe-${name}-options`);
     await page.getByRole('radio', { name: 'Every PC' }).check();
     await click('Choose where to export');
     await page.getByText('Something else').click();
     await click('Make 1 package');
     await title('Your package is ready');
-    const one = readdirSync(packages).filter((folder) => folder.startsWith(name));
+    const one = readdirSync(packages).filter((folder) => folder.startsWith(name.replaceAll(' ', '_')));
     assert.equal(one.length, 1, `The packages are ${one}`);
     const cwd = join(packages, one[0]);
     // Intune starts the commands from a 32-bit process.
     const run = (command) => execFileSync(join(process.env.windir, 'SysWOW64', 'cmd.exe'), ['/c', command], { cwd, timeout: 300_000, stdio: 'inherit' });
-    // TEMPORARY: what is there after each step.
-    const look = (when) => {
-      console.log(`--- ${name} ${when} ${new Date().toISOString()}`);
-      if (name === 'WiX') execFileSync('pwsh', ['-NoProfile', '-Command', `Get-Content '${cwd}\\uninstall.cmd' | Select-String exe; Get-ChildItem 'C:\\ProgramData\\Package Cache' -Recurse -Filter *setup* | % FullName; Get-ItemProperty HKLM:\\SOFTWARE\\*\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*, HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\* | ? DisplayName -like 'WiX*' | fl PSPath, DisplayName, BundleCachePath, UninstallString; Get-Process | ? Path -like '*setup*' | ft Path, StartTime`], { stdio: 'inherit' });
-    };
-    try {
-      look('start');
-      run('uninstall.cmd');
-      look('uninstalled');
-      run('install.cmd');
-      look('installed');
-      run('uninstall.cmd');
-    } catch (error) {
-      execFileSync('pwsh', ['-NoProfile', '-Command', "Get-ChildItem $env:TEMP -Filter *.log | Sort-Object LastWriteTime | Select-Object -Last 8 | % { \"=== $($_.Name)\"; Get-Content $_.FullName -Tail 90 }"], { stdio: 'inherit' });
-      throw error;
-    }
+    run('uninstall.cmd');
+    run('install.cmd');
+    run('uninstall.cmd');
     step(`${name}'s .exe becomes a package that installs and uninstalls it`);
   }
 
