@@ -57,6 +57,7 @@ pub fn read(file: &Path) -> Result<Own, String> {
     let app = App {
         id: format!("own-{}", &sha256[..16]),
         name: tidy(property("ProductName"))
+            .map(|name| short_name(&name, property("ProductVersion")))
             .unwrap_or_else(|| file_name[..file_name.len() - 4].to_owned()),
         publisher: tidy(property("Manufacturer")).unwrap_or_else(|| "Unknown".into()),
         version: property("ProductVersion").to_owned(),
@@ -103,6 +104,31 @@ pub fn read(file: &Path) -> Result<Own, String> {
         file: file.to_owned(),
         note,
     })
+}
+
+/// "PuTTY" for "PuTTY release 0.85 (64-bit)", because the version is shown next
+/// to the name, and the name should stay the same when the version changes.
+fn short_name(name: &str, version: &str) -> String {
+    let mut words: Vec<_> = name.split(' ').collect();
+    if let Some(open) = words.iter().rposition(|word| word.starts_with('('))
+        && open > 0
+        && words[open..].concat().contains("64")
+        && name.ends_with(')')
+    {
+        words.truncate(open);
+    }
+    if words.len() > 1
+        && words[words.len() - 1].contains('.')
+        && version.starts_with(words[words.len() - 1])
+    {
+        words.pop();
+        if words.len() > 1
+            && ["release", "version"].contains(&words[words.len() - 1].to_lowercase().as_str())
+        {
+            words.pop();
+        }
+    }
+    words.join(" ")
 }
 
 /// These columns of every row. A table or column that isn't there has no rows.
@@ -259,6 +285,20 @@ pub(crate) mod tests {
         assert!(matches!(app.is_patched(), Check::KeyExists(k) if k == key));
         assert!(matches!(app.is_present(), Check::KeyExists(k)
             if k.ends_with("\\Installer\\UpgradeCodes\\96FDFD1C54952F233AE5EE499CC9C74F")));
+    }
+
+    #[test]
+    fn the_name_leaves_out_the_version() {
+        for (name, version, short) in [
+            ("PuTTY release 0.85 (64-bit)", "0.85.0.0", "PuTTY"),
+            ("7-Zip 26.06 (x64 edition)", "26.06.00.0", "7-Zip"),
+            ("WinZip 29.0", "29.0.16416", "WinZip"),
+            ("Zoom Workplace (64-bit)", "7.3.55624", "Zoom Workplace"),
+            ("Tool 365 (Finance)", "365.1", "Tool 365 (Finance)"),
+            ("(64-bit)", "1.0", "(64-bit)"),
+        ] {
+            assert_eq!(short_name(name, version), short);
+        }
     }
 
     #[test]

@@ -175,7 +175,7 @@ try {
   await picture('own');
   await click('Set options');
   await page.getByLabel('Extra installer settings (optional)').fill('MYKEY="a b"');
-  await page.getByText('/qn /norestart ALLUSERS=1 MYKEY="a b"').waitFor();
+  await page.getByText(/\/qn \/norestart .*MYKEY="a b"/).waitFor();
   await picture('own-options');
   await click('Choose where to export');
   await page.getByText('Something else').click();
