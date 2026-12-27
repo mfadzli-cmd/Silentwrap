@@ -13,6 +13,7 @@ For every app in catalog/catalog.json, or the ones in -Id:
    runs install.cmd and uninstall.cmd the way Intune does (from a 32-bit
    process) and checks the detection and requirement rules at each step
 5. does the same on a PC without the app, with all of its options on
+6. for an .msi, does it once more as if it were the admin's own installer
 
 This installs software on the machine, so it only runs where
 SILENTWRAP_DISPOSABLE_MACHINE is 1.
@@ -224,6 +225,21 @@ function Invoke-LikeIntune {
     $process.ExitCode
 }
 
+function Assert-Success {
+    # On a failure, shows what Windows Installer wrote about it.
+    param([int]$ExitCode, [string]$Command)
+    if ($ExitCode -notin 0, 3010) {
+        $log = Get-ChildItem -Path $env:TEMP, "$env:windir\Temp" -Filter 'MSI*.LOG' -ErrorAction Ignore | Sort-Object LastWriteTime | Select-Object -Last 1
+        if ($log) {
+            $lines = Get-Content -LiteralPath $log.FullName
+            $failed = @($lines | Select-String -SimpleMatch 'Return value 3' | Select-Object -First 1 -ExpandProperty LineNumber)
+            $end = if ($failed) { $failed[0] } else { $lines.Count }
+            Write-Output $lines[[Math]::Max(0, $end - 40)..($end - 1)]
+        }
+    }
+    Assert-True ($ExitCode -in 0, 3010) "$Command ended with exit code $ExitCode"
+}
+
 function Read-ZipEntry {
     param([System.IO.Compression.ZipArchive]$Zip, [string]$Name)
     $entry = $Zip.GetEntry($Name)
@@ -358,12 +374,24 @@ function Get-SharedShortcut {
     Get-ChildItem -LiteralPath "$env:PUBLIC\Desktop" -Filter '*.lnk' | Select-Object -ExpandProperty Name
 }
 
+function Wait-GoogleUpdater {
+    # After Chrome is uninstalled, Google's updater removes itself in the
+    # background. Installing Chrome again before it's done fails with 1603.
+    $start = Get-Date
+    while (Get-Process -Name 'updater' -ErrorAction Ignore | Where-Object { "$($_.Path)" -like '*\Google\*' }) {
+        if (((Get-Date) - $start).TotalMinutes -gt 10) { throw "Google's updater is still running after 10 minutes" }
+        Start-Sleep -Seconds 2
+    }
+    $seconds = [int]((Get-Date) - $start).TotalSeconds
+    if ($seconds) { Write-Output "      waited $seconds seconds for Google's updater" }
+}
+
 function Test-Install {
     # Installs, detects and uninstalls the package in $Folder.
     param($App, [string]$Folder, [switch]$WithOptions)
     $hasShortcutOption = 'no-desktop-shortcut' -in @($App.options | ForEach-Object { $_.id })
     $exit = Invoke-LikeIntune -Folder $Folder -Command 'install.cmd'
-    Assert-True ($exit -in 0, 3010) "install.cmd ended with exit code $exit"
+    Assert-Success $exit 'install.cmd'
     $after = Get-InstalledVersion $App
     Assert-True ($after -and $after -ge [version](Get-DetectVersion $App)) "version $after is detected after installing"
 
@@ -376,8 +404,9 @@ function Test-Install {
     }
 
     $exit = Invoke-LikeIntune -Folder $Folder -Command 'uninstall.cmd'
-    Assert-True ($exit -in 0, 3010) "uninstall.cmd ended with exit code $exit"
+    Assert-Success $exit 'uninstall.cmd'
     Assert-True ($null -eq (Get-InstalledVersion $App)) 'the app is gone after uninstalling'
+    Wait-GoogleUpdater
 
     # The app's own shortcuts are the ones that went away with it.
     $left = @(Get-SharedShortcut)
@@ -389,6 +418,47 @@ function Test-Install {
         Assert-True ($own.Count -gt 0) "without the option there are desktop shortcuts ($($own -join ', '))"
     }
 }
+
+function Test-OwnInstaller {
+    # Everything about the app has to come from the .msi itself this time.
+    param($App, [string]$Folder, [string]$Out)
+    Write-Output '  As an own installer:'
+    $file = Join-Path $Folder $App.installer.file_name
+    Invoke-Silentwrap wrap $file --for intune --out (Join-Path $Out 'intune')
+    Invoke-Silentwrap wrap $file --for folder --out (Join-Path $Out 'folder')
+    $settings = Get-Content -LiteralPath (Get-ChildItem -LiteralPath $Out -Recurse -Filter 'intune-settings.txt').FullName
+    $made = (Get-ChildItem -LiteralPath (Join-Path $Out 'folder') -Directory).FullName
+    $keys = @($settings | Select-String -Pattern 'Key path:\s+HKEY_LOCAL_MACHINE\\(.+)$' | ForEach-Object { $_.Matches[0].Groups[1].Value })
+    Assert-True ($keys.Count -eq 2) "it found where to look: $($keys -join ' and ')"
+    $isThere = {
+        param([string]$Key)
+        $root = [Microsoft.Win32.RegistryKey]::OpenBaseKey('LocalMachine', 'Registry64')
+        $found = $root.OpenSubKey($Key)
+        $null -ne $found
+        if ($found) { $found.Dispose() }
+        $root.Dispose()
+    }
+    Assert-True (-not (& $isThere $keys[0]) -and -not (& $isThere $keys[1])) 'neither rule matches a PC without the app'
+    $older = $OlderInstaller[$App.id]
+    if ($older) {
+        Install-Older -App $App -Older $older -Folder $Out
+        Assert-True (-not (& $isThere $keys[0]) -and (& $isThere $keys[1])) 'an older version meets the requirement rule and is not detected as patched'
+    }
+    $exit = Invoke-LikeIntune -Folder $made -Command 'install.cmd'
+    Assert-Success $exit 'install.cmd'
+    $after = Get-InstalledVersion $App
+    Assert-True ($after -ge [version](Get-DetectVersion $App)) "version $after is installed"
+    Assert-True ((& $isThere $keys[0]) -and (& $isThere $keys[1])) 'both rules match after installing'
+    $exit = Invoke-LikeIntune -Folder $made -Command 'uninstall.cmd'
+    Assert-Success $exit 'uninstall.cmd'
+    Assert-True (-not (& $isThere $keys[0]) -and $null -eq (Get-InstalledVersion $App)) 'the app is gone after uninstalling'
+    Wait-GoogleUpdater
+}
+
+# Windows Installer writes a log of everything it does to the temporary folder.
+$policy = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\Installer'
+$null = New-Item -Path $policy -Force
+Set-ItemProperty -LiteralPath $policy -Name Logging -Value 'voicewarmup'
 
 Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
 $microsoftTool = Get-MicrosoftTool
@@ -481,6 +551,10 @@ foreach ($app in $catalog.apps) {
     # A failing uninstall must not look like success.
     $exit = Invoke-LikeIntune -Folder $folder -Command 'uninstall.cmd'
     Assert-True ($exit -ne 0) "uninstall.cmd fails when there is nothing to uninstall (exit code $exit)"
+
+    if ($app.installer.file_name -like '*.msi') {
+        Test-OwnInstaller -App $app -Folder $folder -Out (Join-Path $out 'own')
+    }
 
     if ($Passed) { Add-Content -LiteralPath $Passed -Value $app.id }
 }

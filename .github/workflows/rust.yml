@@ -99,6 +99,11 @@ jobs:
           $config = Get-Content crates/app/tauri.conf.json -Raw | ConvertFrom-Json -AsHashtable
           $config.app.windows[0].additionalBrowserArgs =
             '--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --remote-debugging-port=9333'
+          # The test also pretends to drop a file, which the real window may only hear about.
+          $config.app.security.capabilities = @(
+              'main'
+              @{ identifier = 'test'; windows = @('main'); permissions = @('core:event:allow-emit') }
+          )
           $env:TAURI_CONFIG = $config | ConvertTo-Json -Depth 10 -Compress
           cargo build --release --locked --package silentwrap-app --features tauri/custom-protocol
 

@@ -77,7 +77,7 @@ pub fn uninstall_cmd(app: &App) -> String {
         Uninstall::Msi { msi_product } => format!("msiexec /x {msi_product} /qn /norestart"),
         Uninstall::Program { program, args } => format!("\"{program}\" {args}"),
     };
-    let gone = match app.is_present() {
+    let gone = match app.is_installed() {
         Check::KeyExists(key) | Check::KeyVersion(key, _) => {
             format!("reg query \"HKLM\\{key}\" /reg:64 >nul 2>&1 || exit /b %code%")
         }

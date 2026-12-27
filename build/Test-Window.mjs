@@ -9,7 +9,7 @@
 
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -151,7 +151,7 @@ try {
   writeFileSync(wrong, 'not the installer');
   const useFile = (file) => page.evaluate(
     ([file, folder]) => window.__TAURI__.core
-      .invoke('make_from_file', { job: { id: 'notepad-plus-plus', options: [], files: {}, everyone: false }, to: 'folder', folder, file })
+      .invoke('make_from_file', { job: { id: 'notepad-plus-plus', options: [], files: {}, everyone: false, settings: '' }, to: 'folder', folder, file })
       .catch((error) => `refused: ${error}`),
     [file, join(work, 'From file')],
   );
@@ -159,6 +159,32 @@ try {
   const downloaded = join(work, 'Silentwrap', 'Downloads', notepad.installer.file_name);
   assert(existsSync(join(await useFile(downloaded), 'install.cmd')));
   step('a file from elsewhere is used only if it is the tested one');
+
+  await click('Patch more apps');
+  const putty = apps.find((app) => app.id === 'putty');
+  const own = join(work, 'My own.msi');
+  const answer = await fetch(putty.installer.url);
+  assert(answer.ok, `PuTTY's download answered ${answer.status}`);
+  writeFileSync(own, Buffer.from(await answer.arrayBuffer()));
+  const drop = (path) => page.evaluate(
+    (path) => window.__TAURI__.event.emit('tauri://drag-drop', { paths: [path], position: { x: 1, y: 1 } }), path);
+  await drop(wrong);
+  await page.getByText('only use your own .msi files').waitFor();
+  await drop(own);
+  await page.getByText('Not tested by us').waitFor();
+  await picture('own');
+  await click('Set options');
+  await page.getByLabel('Extra installer settings (optional)').fill('MYKEY="a b"');
+  await page.getByText(/\/qn \/norestart .*MYKEY="a b"/).waitFor();
+  await picture('own-options');
+  await click('Choose where to export');
+  await page.getByText('Something else').click();
+  await click('Make 1 package');
+  await title('Your package is ready');
+  await picture('own-ready');
+  const made = readdirSync(packages).filter((name) => name.startsWith('PuTTY'));
+  assert(existsSync(join(packages, made[0], 'My own.msi')), `The packages are ${made}`);
+  step('an .msi of your own becomes a package');
 
   assert.deepEqual(problems, []);
   console.log('The window works.');

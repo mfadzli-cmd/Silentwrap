@@ -1,11 +1,12 @@
 use std::collections::BTreeMap;
 use std::io::{self, IsTerminal, Write};
 use std::ops::ControlFlow;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand, ValueEnum};
 use silentwrap_core::catalog::{App, Catalog};
+use silentwrap_core::own::{self, Own};
 use silentwrap_core::package::{self, Audience, Choices, Target};
 use silentwrap_core::{download, intunewin, network, updates};
 
@@ -45,6 +46,23 @@ enum Command {
         #[arg(long)]
         everyone: bool,
     },
+    /// Make a package from your own .msi, for an app that isn't in the list
+    Wrap {
+        /// The .msi file
+        file: PathBuf,
+        /// Where you deploy
+        #[arg(long = "for", value_enum)]
+        target: To,
+        /// The folder to save the package in
+        #[arg(long, default_value = "Packages")]
+        out: PathBuf,
+        /// Also install the app on PCs that don't have it
+        #[arg(long)]
+        everyone: bool,
+        /// More settings for the installer, such as LICENSEKEY=123
+        #[arg(long, default_value = "")]
+        settings: String,
+    },
     /// Check that this PC can reach every address the apps need
     Check {
         /// Ids of the apps to check. Without any, checks all of them
@@ -62,6 +80,16 @@ enum To {
     Folder,
 }
 
+impl From<To> for Target {
+    fn from(to: To) -> Self {
+        match to {
+            To::Intune => Self::Intune,
+            To::Sccm => Self::Sccm,
+            To::Folder => Self::Folder,
+        }
+    }
+}
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
     match run(cli.command, cli.no_update) {
@@ -77,7 +105,7 @@ fn run(command: Command, no_update: bool) -> Result<(), Box<dyn std::error::Erro
     let catalog = match command {
         _ if no_update => Catalog::built_in(),
         Command::List | Command::Make { .. } => newest_list(),
-        Command::Check { .. } | Command::Unpack { .. } => updates::saved(&updates::folder()),
+        _ => updates::saved(&updates::folder()),
     };
     match command {
         Command::List => {
@@ -120,24 +148,31 @@ fn run(command: Command, no_update: bool) -> Result<(), Box<dyn std::error::Erro
             let choices = Choices {
                 options,
                 files,
-                audience: if everyone {
-                    Audience::Everyone
-                } else {
-                    Audience::AlreadyInstalled
-                },
+                audience: audience(everyone),
+                ..Choices::default()
             };
-            let target = match target {
-                To::Intune => Target::Intune,
-                To::Sccm => Target::Sccm,
-                To::Folder => Target::Folder,
+            let folder = package::make(app, &choices, &installer, target.into(), &out)?;
+            ready(app, &folder);
+        }
+        Command::Wrap {
+            file,
+            target,
+            out,
+            everyone,
+            settings,
+        } => {
+            let Own { app, file, note } = own::read(&file)?;
+            let choices = Choices {
+                audience: audience(everyone),
+                extra_args: settings,
+                ..Choices::default()
             };
-            let folder = package::make(app, &choices, &installer, target, &out)?;
-            println!(
-                "{} {} is ready in {}",
-                app.name,
-                app.version,
-                folder.display()
-            );
+            let folder = package::make(&app, &choices, &file, target.into(), &out)?;
+            ready(&app, &folder);
+            println!("Silentwrap hasn't tested this app. Try it on a test PC first.");
+            if let Some(note) = note {
+                println!("{note}");
+            }
         }
         Command::Check { apps } => check(&catalog, &apps)?,
         Command::Unpack { package, folder } => {
@@ -146,6 +181,23 @@ fn run(command: Command, no_update: bool) -> Result<(), Box<dyn std::error::Erro
         }
     }
     Ok(())
+}
+
+fn audience(everyone: bool) -> Audience {
+    if everyone {
+        Audience::Everyone
+    } else {
+        Audience::AlreadyInstalled
+    }
+}
+
+fn ready(app: &App, folder: &Path) {
+    println!(
+        "{} {} is ready in {}",
+        app.name,
+        app.version,
+        folder.display()
+    );
 }
 
 /// Looks for a newer app list. Without one, the list on this PC still works.
