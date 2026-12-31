@@ -8,7 +8,7 @@ Please **don't open a public issue**. Report it privately through GitHub: on the
 
 Useful details:
 
-- the Silentwrap version or commit
+- the Silentwrap version (Windows Settings > Apps shows it) or commit
 - what an attacker controls (for example the installer file, its metadata, or the output folder)
 - steps or a file that shows the problem
 
@@ -17,6 +17,13 @@ Useful details:
 Fixes go into the latest release only, while Silentwrap is before version 1.0.
 
 ## What is in scope
+
+- A way to make Silentwrap use an app list without our signature, or an older one
+- An installer that Silentwrap downloads and packages although it isn't the file in the app list
+- Text from the app list, an installer or the registry that runs as a command in `install.cmd`, `uninstall.cmd` or `Create-Application.ps1`, or as a script in `report.html` or the window
+- Anything the window's pages can do beyond what Silentwrap offers
+
+For the [PowerShell version](docs/powershell-version.md):
 
 - Code injection into the generated `Invoke-AppDeployToolkit.ps1`, `report.md`, `intune.json` or `.wsb` file through installer metadata or file names
 - A way for the installer under test to escape or affect the host through the Sandbox configuration Silentwrap writes (mapped folders, networking, logon command)
@@ -32,4 +39,4 @@ Fixes go into the latest release only, while Silentwrap is before version 1.0.
 
 ## How Silentwrap limits risk
 
-See [Trust and safety](README.md#trust-and-safety) in the README.
+See [How a new version reaches you](docs/rust.md#how-a-new-version-reaches-you), and for the PowerShell version, [Trust and safety](docs/how-it-works.md#trust-and-safety).

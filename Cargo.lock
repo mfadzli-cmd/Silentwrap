@@ -3592,7 +3592,7 @@ checksum = "28d567dcbaf0049cb8ac2608a76cd95ff9e4412e1899d389ee400918ca7537f5"
 
 [[package]]
 name = "silentwrap-app"
-version = "0.2.0-dev"
+version = "0.2.0"
 dependencies = [
  "serde",
  "silentwrap-core",
@@ -3604,7 +3604,7 @@ dependencies = [
 
 [[package]]
 name = "silentwrap-cli"
-version = "0.2.0-dev"
+version = "0.2.0"
 dependencies = [
  "clap",
  "silentwrap-core",
@@ -3612,7 +3612,7 @@ dependencies = [
 
 [[package]]
 name = "silentwrap-core"
-version = "0.2.0-dev"
+version = "0.2.0"
 dependencies = [
  "aes",
  "base64 0.23.1",
