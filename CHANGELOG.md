@@ -5,6 +5,7 @@
 Silentwrap is being rewritten in Rust, as one program that turns a tested catalog of apps into packages for Intune, SCCM or any other tool. The PowerShell version below stays until this can replace it. See [docs/rust.md](docs/rust.md).
 
 - A window takes you through it in three steps: pick apps, set options, export. It has a light and a dark theme, and follows Windows unless you choose one.
+- An installer puts it on your PC for you only, without administrator rights.
 - `silentwrap make` downloads an app, checks it against the catalog, and makes a `.intunewin` file with its settings, an SCCM source folder with a script that creates the application, or a plain folder.
 - The catalog has ten apps: 7-Zip, Acrobat Reader, Chrome, KeePassXC, Firefox, Notepad++, PuTTY, VLC, WinZip and Zoom. Each one is installed, updated from an older version and uninstalled on a Windows machine before it goes in.
 - Every night, GitHub looks for new versions of the apps, tests them, and proposes the ones that pass for the catalog.

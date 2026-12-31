@@ -13,7 +13,7 @@ use silentwrap_core::{download, exe, intunewin, network, updates};
 
 /// Patch the apps Windows Update doesn't, with Intune, SCCM or any other tool.
 #[derive(Parser)]
-#[command(version)]
+#[command(name = "silentwrap", version)]
 struct Cli {
     /// Use the app list inside this program, without looking for a newer one
     #[arg(long, global = true)]

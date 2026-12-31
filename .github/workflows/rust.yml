@@ -7,7 +7,10 @@ on:
       - 'Cargo.*'
       - 'catalog/**'
       - 'crates/**'
+      - '.cargo/**'
+      - 'build/Build-RustInstaller.ps1'
       - 'build/Test-RustEndToEnd.ps1'
+      - 'build/Test-RustInstaller.ps1'
       - 'build/Test-Window.mjs'
       - '.github/workflows/rust.yml'
       - '.github/workflows/test-apps.yml'
@@ -16,7 +19,10 @@ on:
       - 'Cargo.*'
       - 'catalog/**'
       - 'crates/**'
+      - '.cargo/**'
+      - 'build/Build-RustInstaller.ps1'
       - 'build/Test-RustEndToEnd.ps1'
+      - 'build/Test-RustInstaller.ps1'
       - 'build/Test-Window.mjs'
       - '.github/workflows/rust.yml'
       - '.github/workflows/test-apps.yml'
@@ -48,6 +54,9 @@ jobs:
 
       - name: Check for mistakes
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Check the PowerShell scripts
+        run: ./build/Invoke-Analyzer.ps1
 
       - name: Run unit tests
         run: cargo test --locked
@@ -119,4 +128,28 @@ jobs:
         with:
           name: window-screenshots
           path: screenshots
+          retention-days: 14
+
+  installer:
+    name: Installer
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      SILENTWRAP_DISPOSABLE_MACHINE: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Build
+        run: ./build/Build-RustInstaller.ps1 | Format-List
+
+      - name: Install, open, update and uninstall it
+        run: ./build/Test-RustInstaller.ps1 -Setup out/SilentwrapSetup.exe
+
+      - name: Keep the installer
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: SilentwrapSetup
+          path: out
           retention-days: 14
