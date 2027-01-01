@@ -20,14 +20,14 @@ AfterAll {
 
 Describe 'The live winget catalog' -Tag 'Integration' {
     It 'has a packageable installer for <Id>' -ForEach $apps {
-        # GitHub's file server answers 503 when it's busy. Anything else is a real failure.
+        # GitHub's file server answers 503 or 429 when it's busy. Anything else is a real failure.
         foreach ($attempt in 1..7) {
             try {
                 $installer = Get-SWCatalogInstaller -Id $Id -ErrorAction Stop
                 break
             }
             catch {
-                if ($attempt -eq 7 -or "$_" -notmatch '\b503\b') {
+                if ($attempt -eq 7 -or "$_" -notmatch '\b(503|429)\b') {
                     throw
                 }
                 Start-Sleep -Seconds (10 * $attempt)
