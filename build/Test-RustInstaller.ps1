@@ -36,6 +36,7 @@ function Invoke-Setup {
     $process = Start-Process -FilePath $File -ArgumentList $Arguments -PassThru
     $null = $process.Handle # Keeps the exit code readable.
     if (-not $process.WaitForExit(180000)) { throw "$File didn't finish in 3 minutes" }
+    if ($process.ExitCode -ne 0 -and (Test-Path $log)) { Get-Content -LiteralPath $log -Tail 60 }
     Assert-True ($process.ExitCode -eq 0) "$(Split-Path $File -Leaf) ended with exit code $($process.ExitCode)"
 }
 
@@ -51,7 +52,8 @@ function Open-Window {
     Assert-True ([bool]$process.MainWindowTitle) "the window opens after $try seconds: $($process.MainWindowTitle)"
 }
 
-$silent = '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'
+$log = Join-Path ([System.IO.Path]::GetTempPath()) 'silentwrap-setup.log'
+$silent = '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=`"$log`""
 Invoke-Setup $Setup $silent
 Assert-True ((Test-Path $window) -and (Test-Path $command) -and (Test-Path $shortcut)) 'the programs and the Start menu shortcut are there'
 Assert-True ((New-Object -ComObject WScript.Shell).CreateShortcut($shortcut).TargetPath -eq $window) 'the shortcut opens the window'
@@ -65,10 +67,13 @@ foreach ($program in $window, $command) {
     Assert-True ($text -notmatch 'VCRUNTIME140\w*\.dll') "$(Split-Path $program -Leaf) doesn't need the Visual C++ runtime"
 }
 
-Open-Window
-Invoke-Setup $Setup $silent
-Assert-True (Test-Path $window) 'installing over an open Silentwrap works'
-Get-Process -Name 'silentwrap-app' -ErrorAction Ignore | Stop-Process -Force
+# The window is the hardest to close while it's still starting, so try that more than once.
+foreach ($round in 1..5) {
+    Open-Window
+    Invoke-Setup $Setup $silent
+    Assert-True (Test-Path $window) "installing over an open Silentwrap works, round $round"
+    Get-Process -Name 'silentwrap-app' -ErrorAction Ignore | Stop-Process -Force
+}
 Open-Window
 Get-Process -Name 'silentwrap-app' | Stop-Process -Force
 Start-Sleep -Seconds 3
