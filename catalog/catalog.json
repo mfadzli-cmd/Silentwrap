@@ -5,12 +5,12 @@
       "id": "7-zip",
       "name": "7-Zip",
       "publisher": "Igor Pavlov",
-      "version": "26.06",
-      "tested": "2026-12-24",
+      "version": "26.07",
+      "tested": "2027-01-01",
       "installer": {
-        "url": "https://github.com/ip7z/7zip/releases/download/26.06/7z2606-x64.exe",
-        "file_name": "7z2606-x64.exe",
-        "sha256": "9b697f65ecc2d9b0152f5ee96d72dde522a7827690349d9307935dacf40f42ec",
+        "url": "https://github.com/ip7z/7zip/releases/download/26.07/7z2607-x64.exe",
+        "file_name": "7z2607-x64.exe",
+        "sha256": "8e060d5a418d7f546bfe731676c8eccf7955f529f17b15a33bf4059200c37e49",
         "hosts": ["github.com", "release-assets.githubusercontent.com"]
       },
       "install_args": "/S",
@@ -24,7 +24,7 @@
           "name": "7zFM.exe"
         }
       },
-      "detect_version": "26.6",
+      "detect_version": "26.7",
       "options": []
     },
     {
