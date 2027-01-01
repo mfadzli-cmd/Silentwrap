@@ -1,8 +1,10 @@
 # Changelog
 
-## 0.2.0 (in development)
+## 0.2.0 (2027-01-01)
 
-Silentwrap is being rewritten in Rust, as one program that turns a tested catalog of apps into packages for Intune, SCCM or any other tool. The PowerShell version below stays until this can replace it. See [docs/rust.md](docs/rust.md).
+The first release. Silentwrap is one program that turns a tested list of apps into packages for Intune, SCCM or any other tool. [The guide](https://github.com/mfadzli-cmd/Silentwrap/blob/main/docs/guide.md) shows how to use it.
+
+It isn't signed yet, so Windows may warn you when you open the installer. Try each package on a few test PCs before everyone gets it.
 
 - A window takes you through it in three steps: pick apps, set options, export. It has a light and a dark theme, and follows Windows unless you choose one.
 - An installer puts it on your PC for you only, without administrator rights.
@@ -12,12 +14,14 @@ Silentwrap is being rewritten in Rust, as one program that turns a tested catalo
 - Silentwrap gets the newest app list by itself, so a new app version doesn't need a new Silentwrap. It only uses a list with our signature.
 - You can use your own `.msi` or `.exe` installer for an app that isn't in the list, with extra settings such as a licence key.
 - Apps have their own options, such as leaving out the desktop shortcut or adding a WinZip licence file.
-- Packages hold the vendor's installer and two short batch files. They need no PowerShell on the PCs being patched.
+- Packages hold the vendor's installer and two short batch files. They need nothing else on the PCs being patched.
 - By default a package only updates PCs that already have the app. `--everyone` also installs it where it's missing.
 - `silentwrap check` tries every address the apps need. When a download is blocked, Silentwrap says how, writes the request to send to your security team, and lets you use a file you downloaded yourself.
 - Company proxies that accept your Windows account need no setup.
 
-## 0.1.0 (not yet tagged)
+## 0.1.0 (never released)
+
+The [PowerShell version](docs/powershell-version.md).
 
 The first version: give Silentwrap an app, and get an Intune package that has already been tested.
 

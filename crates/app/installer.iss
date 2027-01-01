@@ -20,6 +20,9 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.17763
 DefaultDirName={autopf}\Silentwrap
+; A window that has just opened doesn't always answer when Windows asks it to
+; close, and then its file can't be replaced.
+CloseApplications=force
 DisableDirPage=yes
 DisableProgramGroupPage=yes
 WizardStyle=modern

@@ -2,11 +2,9 @@
 
 Silentwrap patches the apps Windows Update doesn't. You pick the apps, and it makes files that Intune, SCCM or any other tool can deploy. It never deploys anything itself.
 
-> This guide is for the new Silentwrap, which isn't released yet. Until then, [build it yourself](rust.md#try-it).
-
 ## Install it
 
-1. Download **SilentwrapSetup.exe** from this repository's Releases page and open it. It installs for you only, so you don't need to be an administrator.
+1. Download **[SilentwrapSetup.exe](https://github.com/mfadzli-cmd/Silentwrap/releases/latest/download/SilentwrapSetup.exe)** and open it. It installs for you only, so you don't need to be an administrator.
 2. The installer isn't signed yet, so Windows may say "Windows protected your PC". Check that you got the file from this repository, then choose **More info** and **Run anyway**.
 3. Open **Silentwrap** from the Start menu.
 
@@ -79,6 +77,6 @@ You can add your own settings, such as a licence key, in step 2. Anyone who can 
 
 **How do I patch an app again next month?** Open Silentwrap, and it gets the newest app list by itself. Make a new package and replace the old one in your tool.
 
-**Can I use it from a script?** Yes, with `silentwrap.exe` in `%LOCALAPPDATA%\Programs\Silentwrap`. See [the commands](rust.md#try-it).
+**Can I use it from a script?** Yes, with `silentwrap.exe` in `%LOCALAPPDATA%\Programs\Silentwrap`. See [the commands](rust.md#run-it-from-the-source).
 
 **How do I remove it?** Like any app, in Windows Settings. Your packages stay.

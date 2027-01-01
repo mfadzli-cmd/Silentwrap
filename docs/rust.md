@@ -1,12 +1,12 @@
-# The Rust version
+# How Silentwrap works
 
-This is the next Silentwrap, in development. It supports ten apps: 7-Zip, Acrobat Reader, Chrome, KeePassXC, Firefox, Notepad++, PuTTY, VLC, WinZip and Zoom, all 64-bit.
+This page is for the command line, and for people who want to know what happens inside. Silentwrap supports ten apps: 7-Zip, Acrobat Reader, Chrome, KeePassXC, Firefox, Notepad++, PuTTY, VLC, WinZip and Zoom, all 64-bit.
 
 [Using Silentwrap](guide.md) shows it step by step, with pictures.
 
-## Try it
+## Run it from the source
 
-You need [Rust](https://rustup.rs). The window also needs WebView2, which Windows 11 and most Windows 10 PCs already have.
+The installer also puts `silentwrap.exe` in `%LOCALAPPDATA%\Programs\Silentwrap`. It takes the same commands as `cargo run --` below. To build Silentwrap yourself, you need [Rust](https://rustup.rs). The window also needs WebView2, which Windows 11 and most Windows 10 PCs already have.
 
 ```text
 cargo run --package silentwrap-app
@@ -94,6 +94,7 @@ The vendor's installer, `install.cmd` and `uninstall.cmd`. Open the two batch fi
 | `build/Test-RustEndToEnd.ps1` | Installs and uninstalls every catalog app on GitHub's Windows machines |
 | `build/Update-Catalog.ps1` | Looks for new versions |
 | `build/Build-RustInstaller.ps1` | Makes `SilentwrapSetup.exe` |
+| `build/Get-RustReleaseNote.ps1` | Takes a release's notes from the changelog |
 | `build/Test-RustInstaller.ps1` | Installs, opens, updates and uninstalls it |
 | `build/Test-Window.mjs` | Clicks through the real window there, with a blocked network and without |
 
